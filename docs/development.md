@@ -111,6 +111,9 @@ alias.
 Only the release APK is uploaded — renamed to `BluetoothQuickTile-v<VERSION>-release.apk` —
 together with its SHA-256 checksum file (`BluetoothQuickTile-v<VERSION>-release.apk.sha256`) so
 sideloading users can verify the download. The source is attached as `source.zip` via `git archive`.
+Publishing goes through a **draft** release with all assets attached, then publishes it: this
+repository uses immutable releases, which reject asset uploads to an already-published release
+(the failure mode that killed the first v1.0.3 attempt).
 
 ### versionCode
 

@@ -229,3 +229,14 @@ this entry says so explicitly.
   to "Connected" when nothing has been reported. Whether every OEM stack sends that broadcast
   to third-party receivers (and in 0–100 form) is device-dependent and part of the hardware
   verification still owed in `bugs.md`.
+
+## Update — 5 December 2026 (first v1.0.3 release attempt)
+
+- **The first v1.0.3 publish failed:** this repository uses GitHub *immutable releases*, and
+  `ncipollo/release-action` creates the published release before uploading assets, which
+  immutable releases reject ("Cannot upload assets to an immutable release"). The attempt left
+  a published v1.0.3 release with no assets; it was deleted (release + tag) and rebuilt.
+  Publishing now creates a **draft** release with all assets attached via the GitHub CLI, then
+  publishes it — assets must be in place before an immutable release goes live. Lesson filed
+  under "release machinery is environment too": the workflow is only proven once a release
+  actually publishes with assets attached.

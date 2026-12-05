@@ -98,14 +98,24 @@ jobs:
       - name: Package Source Code
         run: git archive --format=zip -o source.zip HEAD
 
+      # Immutable releases: assets cannot be added to a published release, so create a
+      # DRAFT with all assets attached first, then publish it. (ncipollo/release-action
+      # creates the published release before uploading, which immutable releases reject
+      # with "Cannot upload assets to an immutable release" — learned the hard way on
+      # the first v1.0.3 attempt, which left an asset-less release we had to delete.)
+      # The explicit file list (no **/*.apk glob) keeps the debuggable debug build out.
       - name: Publish to GitHub Releases
-        uses: ncipollo/release-action@v1
-        with:
-          tag: ${{ steps.version.outputs.tag }}
-          name: Bluetooth Quicktile ${{ steps.version.outputs.tag }}
-          # Release output only. A **/*.apk glob would also upload the debuggable debug build.
-          artifacts: app/build/outputs/apk/release/BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk,app/build/outputs/apk/release/BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk.sha256,source.zip
-          generateReleaseNotes: true
-          # Left unset on purpose. Overwriting a published release would swap the APK under
-          # anyone who downloaded it, which for a signed build means an uninstallable upgrade.
-          artifactErrorsFailBuild: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --title "Bluetooth Quicktile $TAG" \
+            --generate-notes \
+            --target "$GITHUB_SHA" \
+            --draft \
+            "app/build/outputs/apk/release/BluetoothQuickTile-${TAG}-release.apk" \
+            "app/build/outputs/apk/release/BluetoothQuickTile-${TAG}-release.apk.sha256" \
+            source.zip
+          gh release edit "$TAG" --draft=false

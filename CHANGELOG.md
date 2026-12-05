@@ -6,6 +6,8 @@ the app version itself comes from the `VERSION` file.
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-05
+
 ### Changed
 
 - Licence changed from GPL-3.0 to MIT. Copies distributed under earlier tags remain
