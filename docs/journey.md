@@ -240,3 +240,14 @@ this entry says so explicitly.
   publishes it — assets must be in place before an immutable release goes live. Lesson filed
   under "release machinery is environment too": the workflow is only proven once a release
   actually publishes with assets attached.
+
+## Update — 5 December 2026 (v1.0.3 tag name is tombstoned; shipping as v1.0.4)
+
+- **Deleting the failed immutable v1.0.3 release did not free the tag name.** The draft-first
+  retry uploaded all assets, but publishing failed with "tag_name was used by an immutable
+  release" / "Cannot create ref due to creations being restricted", and manually pushing a
+  `v1.0.3` tag was rejected the same way (GH013). A tag name once used by a published immutable
+  release stays reserved even after that release and tag are deleted. The stuck draft was
+  deleted and this same code ships as **v1.0.4** under a fresh tag name through the draft-first
+  workflow. Future failed publishes: fix forward under a new version rather than reusing the
+  burned tag name.

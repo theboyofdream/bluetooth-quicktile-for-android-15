@@ -6,7 +6,7 @@ the app version itself comes from the `VERSION` file.
 
 ## [Unreleased]
 
-## [1.0.3] - 2026-12-05
+## [1.0.4] - 2026-12-05
 
 ### Changed
 
