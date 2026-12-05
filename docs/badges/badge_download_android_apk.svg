@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 646 250" width="646" height="250">
+  <!-- Transparent Outer Padding + Black Badge with Light Border -->
+  <rect x="43" y="42" width="560" height="166" rx="22" fill="#000000" stroke="#A6A6A6" stroke-width="5"/>
+
+  <!-- Android Head & APK Icon (Left Side) -->
+  <g transform="translate(80, 74)" fill="#A4C639">
+    <!-- Left Antenna -->
+    <line x1="25" y1="22" x2="14" y2="5" stroke="#A4C639" stroke-width="4.5" stroke-linecap="round"/>
+    <!-- Right Antenna -->
+    <line x1="65" y1="22" x2="76" y2="5" stroke="#A4C639" stroke-width="4.5" stroke-linecap="round"/>
+    <!-- Android Dome Head -->
+    <path d="M 8 52 A 37 37 0 0 1 82 52 Z"/>
+    <!-- Eyes -->
+    <circle cx="28" cy="36" r="3.5" fill="#000000"/>
+    <circle cx="62" cy="36" r="3.5" fill="#000000"/>
+    <!-- APK Label -->
+    <text x="45" y="92" font-family="'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="800" font-size="34" text-anchor="middle" letter-spacing="1.5">APK</text>
+  </g>
+
+  <!-- Right Side Text -->
+  <g fill="#FFFFFF" font-family="'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text x="195" y="108" font-size="27" font-weight="500" letter-spacing="0.5">Download</text>
+    <text x="193" y="172" font-size="56" font-weight="400" letter-spacing="-0.5">Android APK</text>
+  </g>
+</svg>

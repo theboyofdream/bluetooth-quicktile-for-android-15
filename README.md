@@ -1,97 +1,95 @@
 # Bluetooth Quicktile
 
-[![CI](https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/actions/workflows/ci.yml/badge.svg)](https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/theboyofdream/bluetooth-quicktile-for-android-15)](https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-API%2024%2B-brightgreen)](https://developer.android.com/about/versions)
+**One tap in Quick Settings = Bluetooth on or off.** No multi-step sheet, no popups. Android 15's stock tile makes you dig through a panel; this one just toggles.
 
-A native **Kotlin** app that adds a **Bluetooth Quick Settings tile** which toggles Bluetooth in
-one tap, without the multi-step bottom sheet Android 13+ uses.
+---
 
-<p>
-  <img src="docs/screenshots/light/bluetooth-connected.png" width="250" alt="Setup screen showing Bluetooth on and connected to a device">
-  <img src="docs/screenshots/light/bluetooth-off.png" width="250" alt="Setup screen showing Bluetooth off">
+<p align="center">
+  <a href="https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/releases/latest">
+    <img src="docs/badges/badge_download_android_apk.svg" alt="Download APK" height="44">
+  </a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%20%22com.bluetoothquicktile.app%22%2C%20%22url%22%3A%20%22https%3A%2F%2Fgithub.com%2Ftheboyofdream%2Fbluetooth-quicktile-for-android-15%22%2C%20%22author%22%3A%20%22theboyofdream%22%2C%20%22name%22%3A%20%22Bluetooth%20Quicktile%22%7D">
+    <img src="docs/badges/badge_obtainium.png" alt="Get it on Obtainium" height="44">
+  </a>
 </p>
 
-Every setup-screen state in light and dark: see the [screenshot gallery](docs/screenshots/README.md).
+<p align="center">
+  <a href="https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/actions/workflows/ci.yml">
+    <img src="https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT">
+  </a>
+  <a href="https://developer.android.com/about/versions">
+    <img src="https://img.shields.io/badge/min%20Android-7%20(API%2024)-brightgreen" alt="Minimum Android 7">
+  </a>
+</p>
 
-> **Not on Google Play, by design.** One-tap toggle needs `targetSdk = 32`; Play requires API 36 as
-> of August 2026. See [docs/journey.md](docs/journey.md).
+---
 
-> **Works in practice, verified on one device only.** v1.0.2 has been installed and toggled
-> Bluetooth successfully. It relies on Android 14/15 still honouring the API 32 compatibility path
-> for `BluetoothAdapter.enable()`, so it may break in a future OS release. Not yet confirmed
-> across devices or versions — see [tested-on records](bugs.md#tested-on-records).
+<p align="center">
+  <img src="docs/screenshots/light/bluetooth-off.png" width="200" alt="Bluetooth off">
+  <img src="docs/screenshots/light/bluetooth-on.png" width="200" alt="Bluetooth on, nothing connected">
+  <img src="docs/screenshots/light/bluetooth-connecting.png" width="200" alt="Bluetooth turning on">
+  <img src="docs/screenshots/light/bluetooth-connected.png" width="200" alt="Connected device with battery level">
+</p>
 
-## Requirements
+<p align="center"><sub>Off · On · Turning on · Connected (with battery)</sub></p>
 
-- Android 7.0 (API 24) or newer.
-- A device with a Bluetooth radio (devices without one are supported; the tile reports
-  `Unavailable` there).
-- Sideloading is required — this app is distributed via GitHub Releases, not Google Play.
+All states in light and dark: [screenshot gallery](docs/screenshots/README.md).
+
+## How it works
+
+The app targets `targetSdk = 32`, so Android 15 keeps running it on the API 32 compatibility
+path, where a direct `BluetoothAdapter.enable()` still works. That's what makes true one-tap
+possible. Full story in [docs/journey.md](docs/journey.md).
 
 ## Install
 
-Download the latest release from [**GitHub Releases**](https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/releases/latest):
-the versioned APK asset `BluetoothQuickTile-v<VERSION>-release.apk` (for example
-`BluetoothQuickTile-v1.0.2-release.apk`) and its matching `.sha256` checksum, then:
+**Installs on:** Android 7+ (minSdk 24). **Tested on:** Moto G64 5G, Android 15.
 
-```powershell
-adb install -r .\BluetoothQuickTile-v<VERSION>-release.apk   # use the exact filename you downloaded
-```
+1. **Download** `BluetoothQuickTile-v<VERSION>-release.apk` from
+   [GitHub Releases](https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/releases/latest)
+2. **Install it:** just open the APK on your phone, or use adb:
+   ```bash
+   adb install -r BluetoothQuickTile-v<VERSION>-release.apk
+   ```
+3. **Add the tile:** shade down twice → pencil → drag **Bluetooth** in
+   (or tap **Add tile to Quick Settings** in the app)
+4. **Tap the tile** and grant **Nearby devices** if asked — one tap toggles Bluetooth,
+   long-press opens Bluetooth settings
 
-Verify the download first (optional but recommended): compare
-`Get-FileHash .\BluetoothQuickTile-v<VERSION>-release.apk -Algorithm SHA256` on Windows, or
-`sha256sum -c BluetoothQuickTile-v<VERSION>-release.apk.sha256` on Linux/macOS, against the checksum
-file attached to the release. Releases are signed with the same keystore every time, so
-`adb install -r` upgrades over a previous install without losing your tile placement.
+The tile shows `Off`/`On`, or your connected device's name + battery;
+`Tap to set up` means it needs the Nearby devices permission.
 
-Then add the tile: pull the shade down twice, tap the edit (pencil) icon, and drag **Bluetooth**
-into your active tiles. You can also open the app from the launcher and tap
-**Add tile to Quick Settings**.
+> **Heads up:** not on Google Play by design (Play requires API 36 as of August 2026, and one-tap
+> needs `targetSdk = 32` — see [journey.md](docs/journey.md)). It leans on Android still honouring
+> the compat path, so a future OS update could break it.
+>
+> **Got a different phone?** Open an issue with your device + Android version so it can be added
+> to the [tested-on records](bugs.md#tested-on-records).
 
-Tap it. Grant the **Nearby devices** prompt if asked. Now a single tap toggles Bluetooth; long-press
-opens the system Bluetooth settings.
+> **Automatic updates:** tap the **Get it on Obtainium** badge at the top.
+> **Verify download (optional):** `Get-FileHash .\BluetoothQuickTile-v<VERSION>-release.apk -Algorithm SHA256`
+> (Windows) or `sha256sum -c BluetoothQuickTile-v<VERSION>-release.apk.sha256` (Linux/macOS).
+> Same signing key every release, so upgrades keep your tile placement.
 
-## The tile
+<details>
+<summary><b>Troubleshooting</b></summary>
+
+**What the tile subtitles mean:**
 
 | Subtitle | Meaning |
 | :--- | :--- |
 | `Off` | Adapter off, or turning off |
 | `On` | Adapter on, nothing connected |
 | `Connecting…` | Adapter turning on |
-| `<Device Name>` / `90% battery` | A device is connected: the tile label becomes the device name (e.g. *"Pixel Buds Pro"*, like the stock tile) and the subtitle shows its battery level when the device reports one, otherwise `Connected` |
+| `<Device Name>` / `90% battery` | Connected: label becomes the device name (like the stock tile); subtitle is its battery level when reported, otherwise `Connected` |
 | `Tap to set up` | Shown until **Nearby devices** is granted; tap to open the app |
-| `Unavailable` | No Bluetooth radio on this device, or its state could not be read |
+| `Unavailable` | No Bluetooth radio, or its state could not be read |
 
-## Design notes
-
-The tile is the whole product. The app itself is a setup and diagnostics screen — reachable from
-the launcher, from system app settings, or by tapping the tile before the permission is granted —
-and most people open it once. Tapping the tile when the permission is missing opens the app to
-request it.
-
-The interesting part is the mechanism: Android 13 restricted `BluetoothAdapter.enable()` and
-`disable()` for apps targeting API 33+, and holding `targetSdk = 32` keeps the old behaviour alive.
-That single line is what the project is built around, and what keeps it off the Play Store.
-
-## Compatibility and testing
-
-The one-tap toggle depends on Android still honouring the API 32 compatibility path, which can
-change without notice in a future release. v1.0.2 is confirmed working on a Moto G64 5G running
-Android 15; device, Android version, and OEM coverage is tracked in the
-[tested-on records](bugs.md#tested-on-records) in `bugs.md`. Reports with device model, Android
-version, and OEM skin (the setup screen shows the app version at the bottom) are especially
-useful — see the bug-report template.
-
-Known limitation: connected-device names are resolved via the A2DP and Headset (HFP) profiles.
-Devices connected only via other profiles (e.g. BLE-only peripherals, LE Audio, HID) may show
-plain `On` instead of a name. Battery percentage is best-effort: there is no public API to query
-it (the stock tile uses privileged SystemUI APIs), so the tile shows the last level reported via
-the Bluetooth stack's battery broadcast while the app is running, and plain `Connected` when no
-level has been reported.
-
-## Troubleshooting
+Battery % is best-effort (no public API to query it — the stock tile uses privileged SystemUI
+APIs), and device names come from the A2DP/HFP profiles; other profiles may show plain `On`.
 
 - **The tile isn't in the tile list.** Pull the shade down twice and tap the pencil/edit icon to
   customise tiles (wording varies by OEM), then drag **Bluetooth** into the active panel. The
@@ -103,43 +101,28 @@ level has been reported.
   was refused on this device/Android version and the app fell back to the system dialog. There
   is no equivalent prompt for turning off, so a refused off simply leaves Bluetooth on.
 - **The tile shows `On` but a device is connected.** The device may be connected over a profile
-  this app does not query for names (see the limitation above), or its name is unreadable.
-  Opening system Bluetooth settings from the long-press always shows the full device list.
+  this app does not query for names (e.g. BLE-only peripherals, LE Audio, HID), or its name is
+  unreadable. Opening system Bluetooth settings from the long-press always shows the full list.
 - **I removed the tile and can't find the app.** Open **Bluetooth Quicktile** from your launcher
   (it has a launcher icon) or from Settings → Apps, then re-add the tile.
-- **Why sideload, not Play Store?** Play requires `targetSdk` 36+; this app deliberately targets
-  32 so the one-tap toggle works. The trade-off is documented in
-  [docs/journey.md](docs/journey.md).
 
-## Documentation
-
-| Document | Covers |
-| --- | --- |
-| [docs/journey.md](docs/journey.md) | Why the app exists, how the compatibility layer works, what it costs, and what is still unproven |
-| [docs/development.md](docs/development.md) | Building, signing, releasing, code conventions, and current verification status |
-| [bugs.md](bugs.md) | Open findings, deliberate decisions that look like bugs, tested-on device records |
-| [CHANGELOG.md](CHANGELOG.md) | Release history |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Build/test workflow and project constraints for contributors |
+</details>
 
 ## Build from source
 
-Requires JDK 17 and Android SDK 35.
+See [docs/development.md](docs/development.md) — prerequisites, build/test commands, signing,
+and the release process.
 
-```powershell
-.\gradlew.bat assembleRelease   # app/build/outputs/apk/release/BluetoothQuickTile-release.apk
-.\gradlew.bat assembleDebug     # app/build/outputs/apk/debug/BluetoothQuickTile-debug.apk
-.\gradlew.bat lintDebug testDebugUnitTest assembleDebug   # lint + unit/screenshot tests + debug APK
-```
+## Docs
 
-Without a local `app/release.keystore`, the release build falls back to the debug key. CI requires
-all four signing secrets and fails before building if any is missing, so a debug-signed or
-differently-signed artifact can never reach a public release.
+- [🚀 Project Journey](docs/journey.md): history, milestones, and why it targets API 32
+- [🛠️ Development Guide](docs/development.md): setup, build, and release workflow
+- [🐛 Bugs & tested devices](bugs.md): known issues, plus tested-on records — add yours there
+- [📃 Changelog](CHANGELOG.md): release history
+- [🤝 Contributing](CONTRIBUTING.md): PRs welcome, device reports especially
 
-To release: bump `VERSION`, then merge into `release`. That triggers the workflow, which tags
-`v<VERSION>` and attaches it as `BluetoothQuickTile-v<VERSION>-release.apk` with its SHA-256
-checksum. The job refuses to run if that tag
-already exists.
+## Feedback
 
-## Licence
+Found a bug or got it working on another phone? [Open an issue](https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/issues).
 
-MIT. See [LICENSE](LICENSE).
+If this saved you some taps, a ⭐ helps others find it.
