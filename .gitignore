@@ -12,6 +12,11 @@ release.properties
 build/
 app/build/
 
+# Paparazzi generated reports/diffs (HTML report, hashed copies, videos).
+# NOTE: the golden images in app/src/test/snapshots/images/ are NOT generated output —
+# they are committed on purpose and CI verifies renders against them. Do not ignore them.
+app/build/reports/paparazzi/
+
 # Local configuration file (sdk path, etc)
 local.properties
 

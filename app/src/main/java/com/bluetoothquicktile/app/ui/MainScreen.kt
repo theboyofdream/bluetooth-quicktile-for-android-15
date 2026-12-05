@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -59,7 +60,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.provider.Settings
 import com.bluetoothquicktile.app.BuildConfig
+import com.bluetoothquicktile.app.BluetoothHelper
 import com.bluetoothquicktile.app.BluetoothHelper.BluetoothCondition
 import com.bluetoothquicktile.app.R
 import com.bluetoothquicktile.app.ui.theme.WarnContainerDark
@@ -67,11 +70,24 @@ import com.bluetoothquicktile.app.ui.theme.WarnContainerLight
 import com.bluetoothquicktile.app.ui.theme.WarnTextDark
 import com.bluetoothquicktile.app.ui.theme.WarnTextLight
 
+/** One expanding pulse ring behind the hero orb. Drawn twice, phase-offset by the caller. */
+@Composable
+private fun PulseRing(scale: Float, alpha: Float) {
+    Box(
+        modifier = Modifier
+            .size(148.dp)
+            .scale(scale)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    )
+}
+
 @Composable
 fun MainScreen(
     condition: BluetoothCondition,
     connectedDeviceName: String?,
     systemPermissionState: PermissionUiState,
+    connectedBatteryLevel: Int? = null,
     onToggleBluetooth: () -> Unit,
     onRequestPermission: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
@@ -82,6 +98,21 @@ fun MainScreen(
 ) {
     val dark = isSystemInDarkTheme()
     val isPermitted = systemPermissionState == PermissionUiState.GRANTED
+
+    // Respect the system animator-duration setting (reduced motion): with animations
+    // disabled (scale 0) the hero pulses are not drawn at all.
+    val context = LocalContext.current
+    val animationsEnabled = remember(context) {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) != 0f
+        } catch (e: Exception) {
+            true
+        }
+    }
 
     // Without the permission the adapter cannot be read at all, so the app reports "unknown"
     // rather than asserting that Bluetooth is off.
@@ -152,7 +183,7 @@ fun MainScreen(
                     modifier = Modifier.size(148.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (heroActive) {
+                    if (heroActive && animationsEnabled) {
                         val transition = rememberInfiniteTransition(label = "pulseTransition")
                         val pulse1Scale by transition.animateFloat(
                             initialValue = 0.70f,
@@ -192,22 +223,8 @@ fun MainScreen(
                             label = "pulse2Alpha"
                         )
 
-                        // Pulse 1
-                        Box(
-                            modifier = Modifier
-                                .size(148.dp)
-                                .scale(pulse1Scale)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = pulse1Alpha))
-                        )
-                        // Pulse 2
-                        Box(
-                            modifier = Modifier
-                                .size(148.dp)
-                                .scale(pulse2Scale)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = pulse2Alpha))
-                        )
+                        PulseRing(scale = pulse1Scale, alpha = pulse1Alpha)
+                        PulseRing(scale = pulse2Scale, alpha = pulse2Alpha)
                     }
 
                     // Central Bluetooth Orb
@@ -354,83 +371,28 @@ fun MainScreen(
                 }
 
                 // Split Action Button
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    // Main Split (Turn On / Turn Off / Allow)
-                    Button(
-                        onClick = {
-                            if (isPermitted) onToggleBluetooth() else onRequestPermission()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(56.dp),
-                        shape = RoundedCornerShape(
-                            topStart = 28.dp,
-                            bottomStart = 28.dp,
-                            topEnd = 6.dp,
-                            bottomEnd = 6.dp
-                        ),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val buttonIcon = when {
-                                !isPermitted -> AppIcons.NearMe
-                                isBtOn -> AppIcons.PowerSettingsNew
-                                else -> AppIcons.Bluetooth
-                            }
-                            val buttonLabel = when {
-                                !isPermitted -> stringResource(R.string.action_allow_nearby)
-                                isBtOn -> stringResource(R.string.action_turn_off)
-                                else -> stringResource(R.string.action_turn_on)
-                            }
-
-                            Icon(
-                                painter = buttonIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = buttonLabel,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-
-                    // Side Split (Settings Gear)
-                    Button(
-                        onClick = onOpenBluetoothSettings,
-                        modifier = Modifier
-                            .width(64.dp)
-                            .height(56.dp),
-                        shape = RoundedCornerShape(
-                            topStart = 6.dp,
-                            bottomStart = 6.dp,
-                            topEnd = 28.dp,
-                            bottomEnd = 28.dp
-                        ),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(
-                            painter = AppIcons.Settings,
-                            contentDescription = stringResource(R.string.action_open_bluetooth_settings),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                val heroButtonIcon = when {
+                    !isPermitted -> AppIcons.NearMe
+                    isBtOn -> AppIcons.PowerSettingsNew
+                    else -> AppIcons.Bluetooth
                 }
+                val heroButtonLabel = when {
+                    !isPermitted -> stringResource(R.string.action_allow_nearby)
+                    isBtOn -> stringResource(R.string.action_turn_off)
+                    else -> stringResource(R.string.action_turn_on)
+                }
+                AppSplitButton(
+                    mainLabel = heroButtonLabel,
+                    mainIcon = heroButtonIcon,
+                    onMainClick = {
+                        if (isPermitted) onToggleBluetooth() else onRequestPermission()
+                    },
+                    sideIcon = AppIcons.Settings,
+                    sideContentDescription = stringResource(R.string.action_open_bluetooth_settings),
+                    onSideClick = onOpenBluetoothSettings,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
             }
 
             // 4. Permission Card (Material 3 State Machine from Artifact 2)
@@ -520,8 +482,11 @@ fun MainScreen(
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
+                            // Mirrors the real tile: when connected, the device name is the
+                            // label (otherwise the fixed "Bluetooth" preview label).
                             Text(
-                                text = stringResource(R.string.tile_preview_bluetooth),
+                                text = connectedDeviceName
+                                    ?: stringResource(R.string.tile_preview_bluetooth),
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
@@ -530,15 +495,20 @@ fun MainScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val qsSub = when {
-                                !isPermitted -> stringResource(R.string.tile_preview_needs_permission)
-                                connectedDeviceName != null -> connectedDeviceName
-                                isConnecting -> stringResource(R.string.tile_state_connecting)
-                                isBtOn -> stringResource(R.string.tile_state_on)
-                                // Mirrors the real tile: an unreadable adapter is reported as
-                                // unavailable rather than as a definite "Off".
-                                !isReadable -> stringResource(R.string.tile_state_unavailable)
-                                else -> stringResource(R.string.tile_state_off)
+                            // Mirrors the real tile (an unreadable adapter is reported as
+                            // unavailable rather than as a definite "Off"). The mapping lives
+                            // with the other tile-state mapping in BluetoothHelper so the
+                            // preview and the real tile cannot drift apart; a null resource
+                            // means CONNECTED, whose subtitle is the battery % when reported
+                            // (otherwise "Connected"), with the device name as the label above.
+                            val previewSubtitleRes =
+                                BluetoothHelper.tilePreviewSubtitleRes(condition, isPermitted)
+                            val qsSub = if (previewSubtitleRes != null) {
+                                stringResource(previewSubtitleRes)
+                            } else {
+                                connectedBatteryLevel?.let {
+                                    stringResource(R.string.tile_battery_level, it)
+                                } ?: stringResource(R.string.tile_state_connected)
                             }
                             Text(
                                 text = qsSub,
@@ -693,6 +663,18 @@ fun MainScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+
+            // App version, so bug reports can name the exact release without opening
+            // system settings.
+            Text(
+                text = stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    textAlign = TextAlign.Center
+                ),
+                modifier = Modifier.fillMaxWidth()
             )
 
             // 7. GitHub Link (Bottom Middle)

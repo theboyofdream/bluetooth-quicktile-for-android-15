@@ -172,3 +172,60 @@ Honest list of what is not settled:
 If the compat layer turns out not to work on current Android, the app still has value: it reports
 Bluetooth state and connected device names on the tile, which do not depend on the target level. The
 toggle would become a system dialog. That is a much smaller product, but not nothing.
+
+---
+
+## Update — 5 December 2026
+
+Diary entry. Earlier entries are history and are left unchanged; where they are superseded,
+this entry says so explicitly.
+
+- **Launcher icon is back.** Commit `b30a705` restored the launcher icon after the entries
+  above were written. The app now declares `LAUNCHER` (and `APPLICATION_PREFERENCES`) in
+  `AndroidManifest.xml` and has a launcher icon. Statements above that there is no launcher
+  icon, and that removing the tile makes the app unreachable (Open questions #4), are
+  superseded: the setup screen is reachable from the launcher and from system app settings
+  even with the tile removed.
+- **v1.0.2 has been smoke-tested on one real device.** It installs, launches, and toggles
+  Bluetooth. That supersedes the "has never been verified on a physical device" wording in
+  *What that costs* and Open question #1 — for that one device and that one release. It does
+  not settle the compat layer across devices or Android versions. The device model, OS
+  version, and OEM are not yet recorded in the docs; they are tracked in the tested-on table
+  in `bugs.md`, which is now the single place for that record. Please fill it in.
+- **Tile subtitle spec is six states, not four.** In addition to Off / On / Connecting… /
+  device name, plus Unavailable for unreadable state, the tile shows "Tap to set up" until
+  the Nearby-devices permission is granted (and stays tappable in that state, because
+  SystemUI swallows clicks on unavailable tiles).
+- **Local verification now works on the maintainer machine.** The build-environment failure
+  described in `docs/development.md` and `bugs.md` was an environment gap (missing/unusable
+  SDK platform for `compileSdk = 35`), not a repo defect, and is resolved. Builds, lint,
+  unit tests, and Paparazzi screenshot tests now run locally and in CI on pull requests.
+  Hardware-only behaviours listed in `bugs.md` remain unverified until exercised on devices.
+
+## Update — 5 December 2026 (later the same day)
+
+- **"Connecting…" now means only the adapter turning on.** Earlier entries (including today's)
+  describe the subtitle as also covering a profile connecting. On-device testing showed that
+  made the tile flicker — On → Connecting… → device name on enable/auto-connect, and in reverse
+  on disable — because auto-reconnect attempts flip profile states broadcast-by-broadcast.
+  The tile/setup screen now report plain `On` while the adapter is on but no profile is
+  connected yet, and show the device name once a profile actually connects (the stock tile
+  likewise only names a device once connected; its battery percentage comes from privileged
+  SystemUI APIs that are not public, so that part is not replicated). Rapid toggle taps during
+  adapter transitions are handled by remembering the tap's desired end-state and enforcing it
+  on reconcile once the adapter settles, instead of losing `enable()`/`disable()` calls made
+  mid-transition. Hardware verification of these paths is still the maintainer-device testing
+  described above.
+
+## Update — 5 December 2026 (stock-tile parity for connected devices)
+
+- **Connected display now mirrors the stock Bluetooth tile:** the tile label becomes the connected
+  device's name and the subtitle shows its battery percentage when reported, otherwise
+  "Connected". The stock tile gets the percentage from privileged SystemUI APIs
+  (`BluetoothDevice.getBatteryLevel()` is `@SystemApi`/`@hide`, as are the
+  `ACTION_BATTERY_LEVEL_CHANGED` constants). A sideloaded app cannot call those, so the
+  percentage here is best-effort: the app listens for that broadcast by its literal action
+  string, caches the last reported level per device while a component is alive, and falls back
+  to "Connected" when nothing has been reported. Whether every OEM stack sends that broadcast
+  to third-party receivers (and in 0–100 form) is device-dependent and part of the hardware
+  verification still owed in `bugs.md`.

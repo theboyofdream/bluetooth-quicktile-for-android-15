@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -31,8 +32,16 @@ object BluetoothHelper {
     /** How long to wait for a Bluetooth profile proxy before giving up and reporting no device. */
     private const val PROFILE_PROXY_TIMEOUT_MS = 1_500L
 
-    /** Handler token for the profile-proxy timeout, so it can be cancelled. */
-    private val TIMEOUT_TOKEN = Any()
+    /**
+     * System settings actions tried in order when opening Bluetooth settings.
+     * ACTION_BLUETOOTH_SETTINGS is absent on some devices, and moved on Android 15, so the
+     * broader wireless and top-level settings pages act as fallbacks.
+     */
+    private val BLUETOOTH_SETTINGS_ACTIONS = listOf(
+        Settings.ACTION_BLUETOOTH_SETTINGS,
+        Settings.ACTION_WIRELESS_SETTINGS,
+        Settings.ACTION_SETTINGS
+    )
 
     /**
      * The Bluetooth condition this app is reporting, as a value rather than a display string.
@@ -63,7 +72,17 @@ object BluetoothHelper {
         val subtitle: String,
         val state: Int,
         val iconRes: Int,
-        val condition: BluetoothCondition
+        val condition: BluetoothCondition,
+        /** Connected device's name; non-null only for [BluetoothCondition.CONNECTED]. */
+        val deviceName: String? = null,
+        /** Connected device's last reported battery %; non-null only for CONNECTED when known. */
+        val batteryLevel: Int? = null
+    )
+
+    /** A connected device resolved from a profile proxy: display name + cached battery %. */
+    data class ConnectedDeviceInfo(
+        val name: String,
+        val batteryLevel: Int?
     )
 
     /**
@@ -199,7 +218,9 @@ object BluetoothHelper {
         val adapter = getAdapter(context)
 
         if (adapter == null) {
-            onResolved(buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, null))
+            onResolved(
+                buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, null, noRadio = true)
+            )
             return
         }
 
@@ -219,10 +240,7 @@ object BluetoothHelper {
             return
         }
 
-        val state = readAdapterState(context)
-            ?: if (readIsEnabled(context) == true) BluetoothAdapter.STATE_ON
-            else if (readIsEnabled(context) == false) BluetoothAdapter.STATE_OFF
-            else null
+        val state = currentAdapterState(context)
 
         if (state == null) {
             // The state could not be read. Two separate concerns, deliberately not conflated:
@@ -242,79 +260,244 @@ object BluetoothHelper {
             return
         }
 
-        when (state) {
-            BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF ->
+        when (conditionForAdapterState(state)) {
+            BluetoothCondition.OFF ->
                 onResolved(buildDisplayInfo(context, label, BluetoothCondition.OFF, null))
 
-            BluetoothAdapter.STATE_TURNING_ON ->
+            BluetoothCondition.CONNECTING ->
                 onResolved(buildDisplayInfo(context, label, BluetoothCondition.CONNECTING, null))
 
-            BluetoothAdapter.STATE_ON -> {
+            BluetoothCondition.ON -> {
                 if (!hasConnectPermission(context)) {
                     onResolved(buildDisplayInfo(context, label, BluetoothCondition.ON, null))
                     return
                 }
-                queryConnectedDevice(context, adapter) { deviceName, isConnecting ->
-                    val condition = when {
-                        deviceName != null -> BluetoothCondition.CONNECTED
-                        isConnecting -> BluetoothCondition.CONNECTING
-                        else -> BluetoothCondition.ON
-                    }
-                    onResolved(buildDisplayInfo(context, label, condition, deviceName))
+                queryConnectedDevice(context, adapter) { connected ->
+                    // The profile query is asynchronous (up to the 1.5s timeout). The radio
+                    // may have been toggled off — or started turning on — while it was in
+                    // flight, in which case its captured profile result is stale and must
+                    // not overwrite the adapter's current state (e.g. showing a device
+                    // name while Bluetooth is actually off).
+                    val condition = conditionForProfileResult(
+                        currentAdapterState(context),
+                        connected?.name
+                    )
+                    onResolved(
+                        buildDisplayInfo(
+                            context,
+                            label,
+                            condition,
+                            connected?.name,
+                            batteryLevel = connected?.batteryLevel
+                        )
+                    )
                 }
             }
 
-            else -> onResolved(buildDisplayInfo(context, label, BluetoothCondition.OFF, null))
+            BluetoothCondition.UNAVAILABLE ->
+                // Unrecognised adapter state. Report unknown rather than asserting "off";
+                // the tile stays STATE_INACTIVE (see tileStateFor) so it remains tappable.
+                onResolved(buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, null))
+
+            BluetoothCondition.CONNECTED ->
+                // Unreachable: conditionForAdapterState never returns CONNECTED.
+                onResolved(buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, null))
         }
     }
 
     /**
+     * Maps a raw [BluetoothAdapter] state to a [BluetoothCondition]. Kept pure (no Android
+     * service calls) so the mapping is unit-testable.
+     *
+     * An unreadable (`null`) or unrecognised state maps to [BluetoothCondition.UNAVAILABLE]:
+     * "unknown" must never be reported as a specific false fact such as "off".
+     */
+    internal fun conditionForAdapterState(state: Int?): BluetoothCondition = when (state) {
+        BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF ->
+            BluetoothCondition.OFF
+
+        BluetoothAdapter.STATE_TURNING_ON -> BluetoothCondition.CONNECTING
+
+        BluetoothAdapter.STATE_ON -> BluetoothCondition.ON
+
+        else -> BluetoothCondition.UNAVAILABLE
+    }
+
+    /**
+     * Current raw adapter state for [context]: [readAdapterState], falling back to
+     * [readIsEnabled] when the direct read is unavailable. Null only when both are unreadable.
+     */
+    private fun currentAdapterState(context: Context): Int? {
+        readAdapterState(context)?.let { return it }
+        return when (readIsEnabled(context)) {
+            true -> BluetoothAdapter.STATE_ON
+            false -> BluetoothAdapter.STATE_OFF
+            null -> null
+        }
+    }
+
+    /**
+     * Condition for an async profile-proxy result, given the adapter state *now* (when the
+     * result lands), not the state when the query started. If the adapter is no longer ON,
+     * its condition wins and any captured device name is discarded — otherwise a slow query
+     * landing after toggle-off would resurrect a stale device name over the correct Off
+     * state. Kept pure for unit tests.
+     *
+     * A profile that is merely *connecting* while the adapter is ON deliberately reports
+     * [BluetoothCondition.ON], not CONNECTING: auto-reconnect attempts flip the profile
+     * between CONNECTING and CONNECTED broadcast-by-broadcast, and surfacing every flip
+     * made the tile flicker On → Connecting… → device name (and in reverse on disable).
+     * CONNECTING is reserved for the adapter itself turning on. Like the stock tile, the
+     * device's name appears once a profile is actually connected.
+     */
+    internal fun conditionForProfileResult(
+        currentAdapterState: Int?,
+        deviceName: String?
+    ): BluetoothCondition {
+        val adapterCondition = conditionForAdapterState(currentAdapterState)
+        if (adapterCondition != BluetoothCondition.ON) return adapterCondition
+        return if (deviceName != null) BluetoothCondition.CONNECTED else BluetoothCondition.ON
+    }
+
+    /**
+     * Anti-flicker guard for presentation layers: while a tap's [desiredEnabled]
+     * end-state is still pending, conditions contradicting it are transient lag (the
+     * adapter-state read can trail the real transition by a broadcast or two) and must
+     * not repaint over the optimistic state. Enforcement/reconcile loops clear the
+     * desire once the adapter settles, after which the true state applies. Kept pure
+     * for unit tests.
+     */
+    internal fun shouldSuppressCondition(
+        condition: BluetoothCondition,
+        desiredEnabled: Boolean?
+    ): Boolean = when (desiredEnabled) {
+        true -> condition == BluetoothCondition.OFF ||
+            condition == BluetoothCondition.UNAVAILABLE
+
+        false -> condition == BluetoothCondition.ON ||
+            condition == BluetoothCondition.CONNECTING ||
+            condition == BluetoothCondition.CONNECTED
+
+        null -> false
+    }
+
+    /** Action a reconcile pass should take to reach a desired Bluetooth end-state. */
+    internal enum class DesiredStateAction { NONE, TURN_OFF, TURN_ON, RECHECK }
+
+    /**
+     * Decides how to reach [desiredEnabled] from the adapter's *current* raw state.
+     *
+     * Settled states act immediately (ON + desired off → [DesiredStateAction.TURN_OFF];
+     * OFF + desired on → [DesiredStateAction.TURN_ON]). Transient states
+     * (TURNING_ON/TURNING_OFF, unreadable, BLE-only) return [DesiredStateAction.RECHECK]:
+     * calling `enable()`/`disable()` mid-transition is ignored by the stack on some
+     * builds — e.g. `disable()` while TURNING_ON does not cancel the turn-on, so a rapid
+     * on→off tap pair would lose the off intent unless it is re-issued once settled.
+     * Kept pure for unit tests; callers cap the number of RECHECKs.
+     */
+    internal fun desiredStateAction(
+        currentAdapterState: Int?,
+        desiredEnabled: Boolean
+    ): DesiredStateAction = when (currentAdapterState) {
+        BluetoothAdapter.STATE_ON ->
+            if (desiredEnabled) DesiredStateAction.NONE else DesiredStateAction.TURN_OFF
+
+        BluetoothAdapter.STATE_OFF ->
+            if (desiredEnabled) DesiredStateAction.TURN_ON else DesiredStateAction.NONE
+
+        else -> DesiredStateAction.RECHECK
+    }
+
+    /**
+     * Subtitle string resource for a [condition], or null for
+     * [BluetoothCondition.CONNECTED], whose subtitle is the connected device's name.
+     */
+    internal fun subtitleResFor(condition: BluetoothCondition): Int? = when (condition) {
+        BluetoothCondition.UNAVAILABLE -> R.string.tile_state_unavailable
+        BluetoothCondition.OFF -> R.string.tile_state_off
+        BluetoothCondition.ON -> R.string.tile_state_on
+        BluetoothCondition.CONNECTING -> R.string.tile_state_connecting
+        BluetoothCondition.CONNECTED -> null
+    }
+
+    /** QS tile icon resource for a [condition]. */
+    internal fun iconResFor(condition: BluetoothCondition): Int = when (condition) {
+        BluetoothCondition.UNAVAILABLE, BluetoothCondition.OFF ->
+            R.drawable.ic_qs_bluetooth_off
+
+        BluetoothCondition.ON, BluetoothCondition.CONNECTING ->
+            R.drawable.ic_qs_bluetooth
+
+        BluetoothCondition.CONNECTED -> R.drawable.ic_qs_bluetooth_connected
+    }
+
+    /**
+     * QS [Tile] state for a [condition]. [noRadio] distinguishes "there is no Bluetooth
+     * hardware" (the only case reported as [Tile.STATE_UNAVAILABLE]) from every other
+     * UNAVAILABLE reason, which stays [Tile.STATE_INACTIVE] so SystemUI keeps dispatching
+     * clicks and the tile can still launch the setup/permission flow.
+     */
+    internal fun tileStateFor(condition: BluetoothCondition, noRadio: Boolean): Int =
+        when (condition) {
+            BluetoothCondition.UNAVAILABLE ->
+                if (noRadio) Tile.STATE_UNAVAILABLE else Tile.STATE_INACTIVE
+
+            BluetoothCondition.OFF -> Tile.STATE_INACTIVE
+
+            BluetoothCondition.ON, BluetoothCondition.CONNECTING, BluetoothCondition.CONNECTED ->
+                Tile.STATE_ACTIVE
+        }
+
+    /**
+     * Subtitle resource for the in-app QS tile *preview*, or null when CONNECTED (the preview
+     * then shows the battery % or "Connected" subtitle with the device name as its label,
+     * mirroring the real tile). The preview differs from the real tile in exactly one
+     * case: without permission it says "Needs permission" rather than "Tap to set up".
+     */
+    internal fun tilePreviewSubtitleRes(
+        condition: BluetoothCondition,
+        permissionGranted: Boolean
+    ): Int? = when {
+        !permissionGranted -> R.string.tile_preview_needs_permission
+        condition == BluetoothCondition.CONNECTED -> null
+        else -> subtitleResFor(condition)
+    }
+
+    /**
      * Resolves the subtitle, Tile state, and icon for a known [condition].
+     *
+     * [noRadio] is true only when the device has no Bluetooth adapter at all; see [tileStateFor]
+     * for why every other UNAVAILABLE keeps the tile tappable.
      */
     private fun buildDisplayInfo(
         context: Context,
         label: String,
         condition: BluetoothCondition,
-        deviceName: String?
-    ): TileDisplayInfo = when (condition) {
-        BluetoothCondition.UNAVAILABLE -> TileDisplayInfo(
-            label = label,
-            subtitle = context.getString(R.string.tile_state_unavailable),
-            state = Tile.STATE_UNAVAILABLE,
-            iconRes = R.drawable.ic_qs_bluetooth_off,
-            condition = condition
-        )
-
-        BluetoothCondition.OFF -> TileDisplayInfo(
-            label = label,
-            subtitle = context.getString(R.string.tile_state_off),
-            state = Tile.STATE_INACTIVE,
-            iconRes = R.drawable.ic_qs_bluetooth_off,
-            condition = condition
-        )
-
-        BluetoothCondition.ON -> TileDisplayInfo(
-            label = label,
-            subtitle = context.getString(R.string.tile_state_on),
-            state = Tile.STATE_ACTIVE,
-            iconRes = R.drawable.ic_qs_bluetooth,
-            condition = condition
-        )
-
-        BluetoothCondition.CONNECTING -> TileDisplayInfo(
-            label = label,
-            subtitle = context.getString(R.string.tile_state_connecting),
-            state = Tile.STATE_ACTIVE,
-            iconRes = R.drawable.ic_qs_bluetooth,
-            condition = condition
-        )
-
-        BluetoothCondition.CONNECTED -> TileDisplayInfo(
-            label = label,
-            subtitle = deviceName ?: context.getString(R.string.tile_state_on),
-            state = Tile.STATE_ACTIVE,
-            iconRes = R.drawable.ic_qs_bluetooth_connected,
-            condition = condition
+        deviceName: String?,
+        batteryLevel: Int? = null,
+        noRadio: Boolean = false
+    ): TileDisplayInfo {
+        // Stock-tile parity for CONNECTED: the device name becomes the tile label and the
+        // subtitle shows its battery % when reported (see BluetoothBatteryCache), else
+        // "Connected". The name also travels separately in TileDisplayInfo.deviceName so
+        // callers never have to recover it from the subtitle.
+        val subtitle = if (condition == BluetoothCondition.CONNECTED) {
+            batteryLevel?.let { context.getString(R.string.tile_battery_level, it) }
+                ?: context.getString(R.string.tile_state_connected)
+        } else {
+            subtitleResFor(condition)?.let { context.getString(it) }
+                ?: deviceName
+                ?: context.getString(R.string.tile_state_on)
+        }
+        val connected = condition == BluetoothCondition.CONNECTED
+        return TileDisplayInfo(
+            label = if (connected && deviceName != null) deviceName else label,
+            subtitle = subtitle,
+            state = tileStateFor(condition, noRadio),
+            iconRes = iconResFor(condition),
+            condition = condition,
+            deviceName = if (connected) deviceName else null,
+            batteryLevel = if (connected) batteryLevel else null
         )
     }
 
@@ -331,7 +514,7 @@ object BluetoothHelper {
     private fun queryConnectedDevice(
         context: Context,
         adapter: BluetoothAdapter,
-        callback: (deviceName: String?, isConnecting: Boolean) -> Unit
+        callback: (ConnectedDeviceInfo?) -> Unit
     ) {
         val a2dpState = try {
             adapter.getProfileConnectionState(BluetoothProfile.A2DP)
@@ -347,76 +530,66 @@ object BluetoothHelper {
             BluetoothProfile.STATE_DISCONNECTED
         }
 
-        val isConnecting = a2dpState == BluetoothProfile.STATE_CONNECTING ||
-                headsetState == BluetoothProfile.STATE_CONNECTING
-
         val hasConnectedProfile = a2dpState == BluetoothProfile.STATE_CONNECTED ||
                 headsetState == BluetoothProfile.STATE_CONNECTED
 
         if (!hasConnectedProfile) {
-            callback(null, isConnecting)
+            callback(null)
             return
         }
 
         val handler = Handler(Looper.getMainLooper())
 
-        // Delivered once. The timeout guarantees the callback fires even when a proxy request is
-        // refused or the profile service never responds.
-        var delivered = false
-
-        fun deliver(deviceName: String?) {
-            if (delivered) return
-            delivered = true
-            handler.removeCallbacksAndMessages(TIMEOUT_TOKEN)
-            callback(deviceName, isConnecting)
+        // Delivered exactly once via ProfileProxySession. The timeout guarantees the callback
+        // fires even when a proxy request is refused or the profile service never responds.
+        // The timeout is a per-query runnable, not a shared token: cancelling one query's
+        // timeout must not cancel timeouts belonging to other in-flight queries.
+        lateinit var session: ProfileProxySession<ConnectedDeviceInfo>
+        val timeoutRunnable = Runnable {
+            if (!session.delivered) {
+                Log.w(TAG, "Profile proxy timed out, reporting no connected device")
+            }
+            session.onTimeout()
         }
-
-        // True while the HEADSET fallback is outstanding. An A2DP disconnect is expected and
-        // must not count as a result, because we caused it by closing that proxy.
-        var awaitingHeadsetFallback = false
+        session = ProfileProxySession<ConnectedDeviceInfo> { connected ->
+            handler.removeCallbacks(timeoutRunnable)
+            callback(connected)
+        }
 
         val listener = object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                val deviceName = try {
-                    proxy.connectedDevices?.firstOrNull()?.let { getDeviceDisplayName(it) }
+                val connected = try {
+                    proxy.connectedDevices?.firstOrNull()?.let { device ->
+                        getDeviceDisplayName(device)?.let { name ->
+                            ConnectedDeviceInfo(
+                                name = name,
+                                batteryLevel = BluetoothBatteryCache.get(device.address)
+                            )
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Error reading connectedDevices for profile $profile: ${e.message}")
                     null
                 }
 
-                when {
-                    deviceName != null -> deliver(deviceName)
-
-                    profile == BluetoothProfile.A2DP -> {
-                        // A2DP is connected but reports no device. Ask HEADSET before answering.
-                        awaitingHeadsetFallback = true
-                        val requested = try {
-                            adapter.getProfileProxy(context, this, BluetoothProfile.HEADSET)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "HEADSET proxy request failed: ${e.message}")
-                            false
-                        }
-                        if (!requested) deliver(null)
+                session.onConnected(profile, connected) {
+                    try {
+                        adapter.getProfileProxy(context, this, BluetoothProfile.HEADSET)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "HEADSET proxy request failed: ${e.message}")
+                        false
                     }
-
-                    else -> deliver(null)
                 }
 
                 closeProxyQuietly(adapter, profile, proxy)
             }
 
             override fun onServiceDisconnected(profile: Int) {
-                // The A2DP disconnect here is self-inflicted, since we just closed that proxy.
-                if (profile == BluetoothProfile.HEADSET && awaitingHeadsetFallback) {
-                    deliver(null)
-                }
+                session.onDisconnected(profile)
             }
         }
 
-        handler.postAtTime({
-            if (!delivered) Log.w(TAG, "Profile proxy timed out, reporting no connected device")
-            deliver(null)
-        }, TIMEOUT_TOKEN, android.os.SystemClock.uptimeMillis() + PROFILE_PROXY_TIMEOUT_MS)
+        handler.postDelayed(timeoutRunnable, PROFILE_PROXY_TIMEOUT_MS)
 
         val requested = try {
             adapter.getProfileProxy(context, listener, BluetoothProfile.A2DP)
@@ -425,7 +598,7 @@ object BluetoothHelper {
             false
         }
 
-        if (!requested) deliver(null)
+        if (!requested) session.onRequestFailed()
     }
 
     private fun closeProxyQuietly(adapter: BluetoothAdapter, profile: Int, proxy: BluetoothProfile) {
@@ -470,6 +643,25 @@ object BluetoothHelper {
             Log.w(TAG, "Could not read device address: ${e.message}")
             null
         }
+    }
+
+    /**
+     * Opens the system Bluetooth settings screen, trying progressively broader settings
+     * actions. Returns false when no settings screen could be opened, so callers can tell the
+     * user instead of leaving a button looking broken.
+     */
+    fun openBluetoothSettings(context: Context): Boolean {
+        for (action in BLUETOOTH_SETTINGS_ACTIONS) {
+            try {
+                context.startActivity(Intent(action).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                })
+                return true
+            } catch (e: Exception) {
+                Log.w(TAG, "Settings action $action unavailable: ${e.message}")
+            }
+        }
+        return false
     }
 
     /**

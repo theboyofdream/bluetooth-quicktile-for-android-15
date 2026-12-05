@@ -53,7 +53,11 @@ class MainActivity : ComponentActivity() {
 
     private var condition by mutableStateOf(BluetoothHelper.BluetoothCondition.UNAVAILABLE)
     private var connectedDeviceName by mutableStateOf<String?>(null)
+    private var connectedBatteryLevel by mutableStateOf<Int?>(null)
     private var permState by mutableStateOf(PermissionUiState.DENIED)
+
+    /** Battery-level receiver feeding [BluetoothBatteryCache] for the tile preview. */
+    private var batteryReceiver: BroadcastReceiver? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -80,6 +84,22 @@ class MainActivity : ComponentActivity() {
 
     private var isStateReceiverRegistered = false
 
+    /**
+     * Monotonic counter for [updateState] calls (main thread only). A callback from an
+     * older update is dropped once a newer update has started, so a slow profile query
+     * cannot overwrite fresher state (e.g. Connecting… over Off after toggling off).
+     */
+    private var stateGeneration = 0
+
+    /**
+     * End-state requested by the latest hero-toggle tap, or null when reached/unknown.
+     * While pending, lagging adapter reads contradicting it are suppressed in
+     * [updateState] so the screen doesn't flicker Off↔Connecting↔device-name during
+     * transitions. (The tile service enforces its own copy with reconcile retries;
+     * this screen has no retry loop — it only steadies the display.)
+     */
+    private var desiredEnabled: Boolean? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -87,6 +107,10 @@ class MainActivity : ComponentActivity() {
         // Resolve the real state before the first composition so the UI never renders a
         // placeholder "Bluetooth is off" that it has to correct a frame later.
         updateState()
+
+        // Cache remote-device battery levels (best-effort, see BluetoothBatteryCache) and
+        // refresh the preview percentage when one changes.
+        batteryReceiver = BluetoothBatteryCache.register(this) { updateState() }
 
         setContent {
             BluetoothQuickTileTheme(dynamicColor = true) {
@@ -102,9 +126,11 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     condition = condition,
                     connectedDeviceName = connectedDeviceName,
+                    connectedBatteryLevel = connectedBatteryLevel,
                     systemPermissionState = permState,
                     onToggleBluetooth = {
-                        when (val result = performToggle()) {
+                        val result = performToggle()
+                        when (result) {
                             ToggleResult.OFF -> showMessage(getString(R.string.snackbar_bluetooth_off))
                             ToggleResult.ON -> showMessage(getString(R.string.snackbar_bluetooth_on))
                             ToggleResult.UNKNOWN ->
@@ -112,6 +138,13 @@ class MainActivity : ComponentActivity() {
                             ToggleResult.PERMISSION_REQUIRED ->
                                 requestBluetoothPermission(::showMessage)
                             ToggleResult.NEEDS_SYSTEM_PROMPT -> offerSystemEnablePrompt()
+                        }
+                        // Failed/unknown toggles have no pending end-state to steady toward.
+                        if (result == ToggleResult.UNKNOWN ||
+                            result == ToggleResult.PERMISSION_REQUIRED ||
+                            result == ToggleResult.NEEDS_SYSTEM_PROMPT
+                        ) {
+                            desiredEnabled = null
                         }
                         updateState()
                         notifyTileUpdate()
@@ -144,13 +177,24 @@ class MainActivity : ComponentActivity() {
         unregisterStateReceiver()
     }
 
+    override fun onDestroy() {
+        batteryReceiver?.let { BluetoothBatteryCache.unregister(this, it) }
+        batteryReceiver = null
+        super.onDestroy()
+    }
+
     private enum class ToggleResult { ON, OFF, UNKNOWN, PERMISSION_REQUIRED, NEEDS_SYSTEM_PROMPT }
 
     private fun performToggle(): ToggleResult {
+        desiredEnabled = null
         if (!BluetoothHelper.hasConnectPermission(this)) return ToggleResult.PERMISSION_REQUIRED
 
         val wasEnabled = BluetoothHelper.readIsEnabled(this)
             ?: return ToggleResult.UNKNOWN
+
+        // Latest tap intent (opposite of current state), used by updateState to suppress
+        // transient lagging reads until the adapter settles in this direction.
+        desiredEnabled = !wasEnabled
 
         val succeeded = BluetoothHelper.toggleBluetooth(this)
         return when {
@@ -187,15 +231,36 @@ class MainActivity : ComponentActivity() {
 
     private fun updateState() {
         permState = resolvePermissionState()
+        val generation = ++stateGeneration
 
         BluetoothHelper.resolveTileInfo(this, getString(R.string.tile_label)) { info ->
+            if (generation != stateGeneration) return@resolveTileInfo
+
+            // Anti-flicker: ignore lagging reads contradicting the latest tap intent
+            // until the adapter settles in that direction (then clear the intent).
+            if (BluetoothHelper.shouldSuppressCondition(info.condition, desiredEnabled)) {
+                return@resolveTileInfo
+            }
+            if (desiredEnabled == true &&
+                info.condition != BluetoothHelper.BluetoothCondition.OFF &&
+                info.condition != BluetoothHelper.BluetoothCondition.UNAVAILABLE
+            ) {
+                desiredEnabled = null
+            } else if (
+                desiredEnabled == false &&
+                info.condition == BluetoothHelper.BluetoothCondition.OFF
+            ) {
+                desiredEnabled = null
+            }
+
             condition = info.condition
-            // Only a CONNECTED condition carries a device name in the subtitle. Every other
-            // subtitle is a fixed state label, so the name is cleared to avoid leaking a stale
-            // device into the UI after disconnecting.
-            connectedDeviceName =
-                if (info.condition == BluetoothHelper.BluetoothCondition.CONNECTED) info.subtitle
-                else null
+            // Only a CONNECTED condition carries a device name/battery. Every other state
+            // clears both, to avoid leaking a stale device into the UI after disconnecting.
+            // (Taken from the dedicated fields — for CONNECTED the subtitle is now the
+            // battery %, with the name as the tile label, mirroring the stock tile.)
+            val connected = info.condition == BluetoothHelper.BluetoothCondition.CONNECTED
+            connectedDeviceName = if (connected) info.deviceName else null
+            connectedBatteryLevel = if (connected) info.batteryLevel else null
         }
     }
 
@@ -228,23 +293,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openBluetoothSettings(onMessage: (String) -> Unit) {
-        val intents = listOf(
-            Settings.ACTION_BLUETOOTH_SETTINGS,
-            Settings.ACTION_WIRELESS_SETTINGS,
-            Settings.ACTION_SETTINGS
-        )
-        for (action in intents) {
-            try {
-                startActivity(Intent(action).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                })
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "Settings action $action unavailable: ${e.message}")
-            }
-        }
         // Nothing worked. Say so, rather than leaving the button looking broken.
-        onMessage(getString(R.string.snackbar_bluetooth_settings_unavailable))
+        if (!BluetoothHelper.openBluetoothSettings(this)) {
+            onMessage(getString(R.string.snackbar_bluetooth_settings_unavailable))
+        }
     }
 
     private fun openAppSettings(onMessage: (String) -> Unit) {

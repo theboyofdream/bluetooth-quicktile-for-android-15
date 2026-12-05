@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -228,71 +226,18 @@ fun PermissionCard(
             val mainAction = if (state == PermissionUiState.DENIED) onRequestPermission else onOpenAppSettings
             val mainIcon = if (state == PermissionUiState.DENIED) AppIcons.NearMe else AppIcons.Lock
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                // Main Button (pill-left)
-                Button(
-                    onClick = mainAction,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(56.dp),
-                    shape = RoundedCornerShape(
-                        topStart = 28.dp,
-                        bottomStart = 28.dp,
-                        topEnd = 6.dp,
-                        bottomEnd = 6.dp
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = targetContentColor,
-                        contentColor = targetCardBg
-                    )
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            painter = mainIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = mainLabel,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Side Button (gear icon, pill-right)
-                Button(
-                    onClick = onOpenAppSettings,
-                    modifier = Modifier
-                        .width(64.dp)
-                        .height(56.dp),
-                    shape = RoundedCornerShape(
-                        topStart = 6.dp,
-                        bottomStart = 6.dp,
-                        topEnd = 28.dp,
-                        bottomEnd = 28.dp
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = targetContentColor,
-                        contentColor = targetCardBg
-                    )
-                ) {
-                    Icon(
-                        painter = AppIcons.Settings,
-                        contentDescription = stringResource(R.string.action_open_app_settings),
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
+            AppSplitButton(
+                mainLabel = mainLabel,
+                mainIcon = mainIcon,
+                onMainClick = mainAction,
+                sideIcon = AppIcons.Settings,
+                sideContentDescription = stringResource(R.string.action_open_app_settings),
+                onSideClick = onOpenAppSettings,
+                containerColor = targetContentColor,
+                contentColor = targetCardBg,
+                mainLabelMaxLines = 1,
+                mainLabelFontSize = 15.sp
+            )
         }
     }
 }

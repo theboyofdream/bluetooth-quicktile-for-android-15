@@ -2,6 +2,7 @@ package com.bluetoothquicktile.app
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -48,6 +49,13 @@ class BluetoothTileService : TileService() {
          * trips, each able to leave a 1.5 s query outstanding.
          */
         private const val REFRESH_COALESCE_MS = 150L
+
+        /**
+         * Max reconcile passes that enforce the latest tap's desired end-state. At the
+         * 500ms reconcile delay this bounds enforcement to ~4s — long enough for an
+         * adapter transition to settle, short enough not to fight later manual changes.
+         */
+        private const val MAX_RECONCILE_ATTEMPTS = 8
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -58,6 +66,34 @@ class BluetoothTileService : TileService() {
      * trip instead of one per action.
      */
     private val pendingRefresh = Runnable { doRefreshTile() }
+
+    /**
+     * Monotonic refresh counter (main thread only). A resolve callback from an older
+     * refresh is discarded once a newer refresh has started, so a slow profile query
+     * (up to 1.5s) can never overwrite a fresher tile state with a stale one.
+     */
+    private var refreshGeneration = 0
+
+    /**
+     * End-state requested by the latest tap (true = Bluetooth on, false = off), or null
+     * when the adapter has reached it. Enforced by reconcile passes: `enable()`/`disable()`
+     * issued mid-transition (e.g. disable() while TURNING_ON on a rapid on→off tap pair)
+     * can be ignored by the stack, losing the intent unless it is re-issued once settled.
+     */
+    private var desiredEnabled: Boolean? = null
+
+    /** Reconcile passes spent enforcing [desiredEnabled]; capped by MAX_RECONCILE_ATTEMPTS. */
+    private var reconcileAttempts = 0
+
+    /** Battery-level receiver feeding [BluetoothBatteryCache] for the connected subtitle. */
+    private var batteryReceiver: BroadcastReceiver? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        // Cache remote-device battery levels (best-effort, see BluetoothBatteryCache) and
+        // repaint when one changes so the connected subtitle's percentage stays current.
+        batteryReceiver = BluetoothBatteryCache.register(this) { refreshTile() }
+    }
 
     override fun onTileAdded() {
         super.onTileAdded()
@@ -80,7 +116,11 @@ class BluetoothTileService : TileService() {
     override fun onStopListening() {
         super.onStopListening()
         if (BuildConfig.DEBUG) Log.d(TAG, "Tile stopped listening")
-        cancelPendingWork()
+        // Deliberately do NOT cancel pending refresh/reconcile here: the shade often
+        // collapses right after a tap, and cancelling would freeze the tile at whatever
+        // it last showed (stale device name / Connecting…) and lose the tap's desired
+        // end-state enforcement. Detached-tile safety is handled by the qsTile null
+        // guard and the refresh-generation check in doRefreshTile.
     }
 
     override fun onTileRemoved() {
@@ -92,6 +132,8 @@ class BluetoothTileService : TileService() {
         // onStopListening is not guaranteed to run before the service is torn down, so anything
         // queued is cleaned up here as well.
         cancelPendingWork()
+        batteryReceiver?.let { BluetoothBatteryCache.unregister(this, it) }
+        batteryReceiver = null
         super.onDestroy()
     }
 
@@ -107,21 +149,7 @@ class BluetoothTileService : TileService() {
 
         // 1. Permission Check: On Android 12+, prompt user to grant permission if missing
         if (!BluetoothHelper.hasConnectPermission(this)) {
-            val mainIntent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pendingIntent = PendingIntent.getActivity(
-                    this,
-                    0,
-                    mainIntent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-                startActivityAndCollapse(pendingIntent)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(mainIntent)
-            }
+            openMainActivity()
             return
         }
 
@@ -129,26 +157,18 @@ class BluetoothTileService : TileService() {
         val wasEnabled = BluetoothHelper.readIsEnabled(this)
 
         if (wasEnabled == null) {
-            val mainIntent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pendingIntent = PendingIntent.getActivity(
-                    this,
-                    0,
-                    mainIntent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-                startActivityAndCollapse(pendingIntent)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(mainIntent)
-            }
+            openMainActivity()
             return
         }
 
         // 2. Perform direct single-tap toggle
         if (wasEnabled) {
+            // Remember the requested end-state: reconcile enforces it once the adapter
+            // settles, because disable() issued mid-transition (e.g. while TURNING_ON on a
+            // rapid on→off tap pair) can be ignored by the stack.
+            desiredEnabled = false
+            reconcileAttempts = 0
+
             // Turning OFF: Immediate optimistic UI update
             applyTile(
                 Tile.STATE_INACTIVE,
@@ -159,12 +179,13 @@ class BluetoothTileService : TileService() {
             val success = BluetoothHelper.disableBluetooth(this)
             if (BuildConfig.DEBUG) Log.d(TAG, "Direct disableBluetooth result: $success")
 
-            if (!success) {
-                // The radio refused the request. Re-read shortly so the tile does not keep the
-                // optimistic value that never became true.
-                scheduleReconcile()
-            }
+            // Always reconcile (not only on failure): verify the radio actually reached
+            // OFF and enforce the desired end-state if the transition went elsewhere.
+            scheduleReconcile()
         } else {
+            desiredEnabled = true
+            reconcileAttempts = 0
+
             // Turning ON: Immediate optimistic UI update
             applyTile(
                 Tile.STATE_ACTIVE,
@@ -177,24 +198,40 @@ class BluetoothTileService : TileService() {
 
             if (!success) {
                 // Fallback in case platform policy blocks enable()
-                val enableIntent = BluetoothHelper.createEnableIntent()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    val pendingIntent = PendingIntent.getActivity(
-                        this,
-                        1,
-                        enableIntent,
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-                    startActivityAndCollapse(pendingIntent)
-                } else {
-                    @Suppress("DEPRECATION")
-                    startActivityAndCollapse(enableIntent)
-                }
+                launchFromTile(BluetoothHelper.createEnableIntent(), requestCode = 1)
             }
 
             // Whether or not the request was accepted, re-read the adapter shortly so the tile
             // reflects what the radio actually did.
             scheduleReconcile()
+        }
+    }
+
+    /** Opens the setup activity, collapsing the shade. Used when a tap cannot toggle. */
+    private fun openMainActivity() {
+        val mainIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        launchFromTile(mainIntent, requestCode = 0)
+    }
+
+    /**
+     * Launches [intent] from the tile and collapses the shade, using the PendingIntent
+     * overload required on API 34+ and the deprecated Intent overload below it.
+     */
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun launchFromTile(intent: Intent, requestCode: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            startActivityAndCollapse(pendingIntent)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
         }
     }
 
@@ -211,8 +248,25 @@ class BluetoothTileService : TileService() {
      */
     private fun doRefreshTile() {
         val tile = qsTile ?: return
+        val generation = ++refreshGeneration
 
         BluetoothHelper.resolveTileInfo(this, getString(R.string.tile_label)) { info ->
+            // A newer refresh superseded this one while its profile query was in flight:
+            // applying it would resurrect stale state (e.g. Connecting… after toggle-off).
+            if (generation != refreshGeneration) return@resolveTileInfo
+
+            // Anti-flicker: while the latest tap's desired end-state is still pending,
+            // lagging adapter reads transiently contradicting it (OFF right after an
+            // enable tap, a device name right after a disable tap) must not repaint
+            // over the optimistic state. Reconcile enforcement owns the end-state; once
+            // it settles and clears the desire, the true state applies on the next refresh.
+            if (BluetoothHelper.shouldSuppressCondition(info.condition, desiredEnabled)) {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "Suppressing transient ${info.condition} while desiredEnabled=$desiredEnabled")
+                }
+                return@resolveTileInfo
+            }
+
             // resolveTileInfo always completes on the main thread, but a queued reconcile can
             // land after the tile stopped listening. Guard against updating a detached tile.
             if (qsTile == null) return@resolveTileInfo
@@ -256,10 +310,61 @@ class BluetoothTileService : TileService() {
         cancelPendingReconcile()
         val runnable = Runnable {
             reconcileRunnable = null
+            enforceDesiredState()
             refreshTile()
         }
         reconcileRunnable = runnable
         handler.postDelayed(runnable, TOGGLE_RECONCILE_DELAY_MS)
+    }
+
+    /**
+     * Drives the adapter toward the latest tap's [desiredEnabled] end-state. Settled
+     * mismatches re-issue `enable()`/`disable()` (a call made mid-transition may have
+     * been ignored by the stack); transient states simply recheck on the next reconcile
+     * pass, bounded by [MAX_RECONCILE_ATTEMPTS]. Reached end-states clear the desire.
+     */
+    private fun enforceDesiredState() {
+        val desired = desiredEnabled ?: return
+        if (reconcileAttempts >= MAX_RECONCILE_ATTEMPTS) {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "Reconcile: giving up enforcing desiredEnabled=$desired after $reconcileAttempts attempts")
+            }
+            clearDesiredState()
+            return
+        }
+        reconcileAttempts++
+
+        when (
+            BluetoothHelper.desiredStateAction(
+                BluetoothHelper.readAdapterState(this),
+                desired
+            )
+        ) {
+            BluetoothHelper.DesiredStateAction.NONE -> clearDesiredState()
+
+            BluetoothHelper.DesiredStateAction.TURN_OFF -> {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "Reconcile: adapter ON but desired OFF — re-issuing disableBluetooth")
+                }
+                BluetoothHelper.disableBluetooth(this)
+                scheduleReconcile()
+            }
+
+            BluetoothHelper.DesiredStateAction.TURN_ON -> {
+                val ok = BluetoothHelper.enableBluetooth(this)
+                if (BuildConfig.DEBUG) Log.d(TAG, "Reconcile: re-issued enableBluetooth -> $ok")
+                // A refused enable at settled OFF (platform policy) will not succeed on
+                // retry; the tap-time fallback prompt already handled that case.
+                if (ok) scheduleReconcile() else clearDesiredState()
+            }
+
+            BluetoothHelper.DesiredStateAction.RECHECK -> scheduleReconcile()
+        }
+    }
+
+    private fun clearDesiredState() {
+        desiredEnabled = null
+        reconcileAttempts = 0
     }
 
     private fun cancelPendingReconcile() {
@@ -267,8 +372,10 @@ class BluetoothTileService : TileService() {
         reconcileRunnable = null
     }
 
+    /** Full teardown: tile removed or service destroyed. Stop-listening keeps work queued. */
     private fun cancelPendingWork() {
         cancelPendingReconcile()
         handler.removeCallbacks(pendingRefresh)
+        clearDesiredState()
     }
 }

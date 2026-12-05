@@ -88,6 +88,13 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease
 
+      - name: Name and checksum versioned release APK
+        run: |
+          cd app/build/outputs/apk/release
+          cp BluetoothQuickTile-release.apk "BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk"
+          sha256sum "BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk" > "BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk.sha256"
+          cat "BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk.sha256"
+
       - name: Package Source Code
         run: git archive --format=zip -o source.zip HEAD
 
@@ -97,7 +104,7 @@ jobs:
           tag: ${{ steps.version.outputs.tag }}
           name: Bluetooth Quicktile ${{ steps.version.outputs.tag }}
           # Release output only. A **/*.apk glob would also upload the debuggable debug build.
-          artifacts: app/build/outputs/apk/release/BluetoothQuickTile-release.apk,source.zip
+          artifacts: app/build/outputs/apk/release/BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk,app/build/outputs/apk/release/BluetoothQuickTile-${{ steps.version.outputs.tag }}-release.apk.sha256,source.zip
           generateReleaseNotes: true
           # Left unset on purpose. Overwriting a published release would swap the APK under
           # anyone who downloaded it, which for a signed build means an uninstallable upgrade.

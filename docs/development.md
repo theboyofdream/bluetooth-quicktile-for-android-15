@@ -39,9 +39,11 @@ Release output lands at:
 app/build/outputs/apk/release/BluetoothQuickTile-release.apk
 ```
 
-The filename is pinned in `app/build.gradle.kts` through the deprecated `applicationVariants`
-block rather than left to the default `<module>-<buildType>.apk` convention, so the release
-workflow and the README download link cannot drift apart.
+The local filename is pinned in `app/build.gradle.kts` through the deprecated `applicationVariants`
+block rather than left to the default `<module>-<buildType>.apk` convention. The release workflow
+then copies it to the versioned asset name `BluetoothQuickTile-v<VERSION>-release.apk` (plus its
+`.sha256`) for upload, and the README links to the `releases/latest` page — a direct
+`latest/download/<asset>` URL would need the exact versioned name and would go stale every release.
 
 ### Signing
 
@@ -59,6 +61,11 @@ before building if any is missing, because the signature has to stay identical a
 If `app/release.keystore` is absent, the release build falls back to the **debug key** so a local
 build still produces something installable. That is a development convenience only. CI refuses to
 run without `KEYSTORE_BASE64`, so a debug-signed artifact can never reach a public release.
+
+Debug builds use `applicationIdSuffix = ".debug"` (`com.bluetoothquicktile.app.debug`), so a
+local debug install coexists with the release app instead of failing with a signing/package
+conflict. Note both installs show a **Bluetooth** tile with the same label — remove the one you
+are not testing from Quick Settings to avoid toggling via the wrong install.
 
 Keep the keystore out of git. `.gitignore` already excludes `*.keystore` and `*.jks`.
 
@@ -94,13 +101,16 @@ previous one. Failing the job is the only safe response.
 
 ### Pipeline
 
-Six steps: checkout, JDK 21, validate version/tag/keystore, build, package source, publish.
+Seven steps: checkout, JDK 21, validate version/tag/keystore, build, checksum the APK,
+package source, publish.
 
 The third step does all the validation up front so nothing expensive runs first: it rejects an
 empty `VERSION`, a tag that already exists, a missing keystore secret, and a missing password or
 alias.
 
-Only the release APK is uploaded. The source is attached as `source.zip` via `git archive`.
+Only the release APK is uploaded — renamed to `BluetoothQuickTile-v<VERSION>-release.apk` —
+together with its SHA-256 checksum file (`BluetoothQuickTile-v<VERSION>-release.apk.sha256`) so
+sideloading users can verify the download. The source is attached as `source.zip` via `git archive`.
 
 ### versionCode
 
@@ -129,11 +139,18 @@ Raising `targetSdk` would remove the one-tap behaviour the app exists to provide
 ```
 app/src/main/java/com/bluetoothquicktile/app/
   BluetoothHelper.kt                       state resolution, toggle, profile proxies
+  ProfileProxySession.kt                   delivered-once A2DP/Headset query state machine
   BluetoothTileService.kt                  QS tile lifecycle and tap handling
   BluetoothStateReceiver.kt                manifest receiver + shared broadcast filter
   BluetoothSettingsTrampolineActivity.kt   long-press -> system Bluetooth settings
   MainActivity.kt                          permission flow and settings entry
-  ui/                                      Compose setup screen
+  ui/                                      Compose setup screen (MainScreen, PermissionCard,
+                                           AppSplitButton, AppIcons, theme/)
+app/src/test/java/com/bluetoothquicktile/app/
+  BluetoothHelperMappingTest.kt            pure tile-state mapping unit tests
+  ProfileProxySessionTest.kt               profile-proxy race/timeout unit tests
+  ui/MainScreenScreenshotTest.kt           Paparazzi screenshots, light + dark
+app/src/test/snapshots/images/             Paparazzi golden images (committed on purpose)
 ```
 
 There is no `res/layout/` directory. The UI is pure Compose; the old `activity_main.xml` was dead
@@ -191,55 +208,33 @@ one A2DP/Headset profile-proxy round trip rather than one per action. `onTileAdd
 
 ## Verification status
 
-**Local builds cannot run on the machine this was last edited on.** `assembleDebug` and
-`assembleRelease` both fail before any app source is reached:
+> Historical note (superseded 2026-12-05): an earlier version of this section described a local
+> machine where builds failed before reaching any app source because no usable `android-35` SDK
+> platform was installed for `compileSdk = 35`. That was an environment gap, not a repo defect,
+> and it is resolved — see the dated entry appended to `docs/journey.md`.
 
-```text
-Could not determine the dependencies of task ':app:compileDebugJavaWithJavac'.
-> java.io.IOException: The filename, directory name, or volume label syntax is incorrect
-	at com.android.build.gradle.internal.SdkLocator$SdkLocationSource.validateSdkPath(SdkLocator.kt:242)
+Local verification now runs on the maintainer machine and in CI (`.github/workflows/ci.yml`, on
+every pull request and push to `main`):
+
+```powershell
+.\gradlew.bat lintDebug testDebugUnitTest verifyPaparazziDebug assembleDebug
 ```
 
-That machine has no usable Android SDK for a build — no `cmdline-tools`, and only `android-32` and
-`android-37.0` under `platforms/`, so `compileSdk = 35` cannot resolve. There is no Kotlin or lint
-toolchain to fall back on.
+What that covers:
 
-The fault is in that local Gradle/AGP environment, not in this repo, and two details rule out the
-obvious explanation:
+- **Lint** (`lintDebug`), including resource/manifest checks.
+- **Unit tests** for the pure tile-state mapping and the profile-proxy state machine
+  (delivered-exactly-once, timeout, and the A2DP→HEADSET fallback race).
+- **Paparazzi screenshot tests** rendering the setup screen in every state, light and dark.
+  Golden images are committed under `app/src/test/snapshots/images/`; re-record after UI
+  changes with `.\gradlew.bat recordPaparazziDebug`. Generated Paparazzi reports under
+  `app/build/reports/paparazzi/` are gitignored build output.
 
-- Pointing `sdk.dir` at a freshly created **empty** directory reproduces the error exactly.
-- Setting `ANDROID_HOME` and `ANDROID_SDK_ROOT` changes nothing.
-- A **minimal AGP 8.7.2 project** created from scratch outside this repo fails identically.
-
-`SdkLocator.kt:242` is `File(rootDir, path).getCanonicalFile()`, which is only reached when
-`File(path).isAbsolute()` is false. AGP is therefore resolving a *relative* `sdk.dir` even though
-`local.properties` holds an absolute one. Root cause still unknown.
-
-**This is an environment gap, not an open product bug.** CI has the toolchain and does compile and
-package; the published v1.0.2 APK is the proof, and it has been installed and smoke-tested on a
-real device. To verify locally, use a machine with a real SDK and run
-`./gradlew.bat check assembleDebug`, or push a branch and let CI report.
-
-There are also **no test sources** — no `app/src/test`, no `app/src/androidTest` — so any claim that
-`gradlew check` passed "across unit tests" is vacuous. `check` currently means lint only.
-
-Until a build runs somewhere, these are checked by inspection and by reading AOSP, not by a compiler:
-
-- XML parses; brace and paren balance holds
-- every `R.string` / `R.drawable` / `R.mipmap` reference resolves
-- broadcast-protection and `TileService` behaviour checked against the AOSP platform manifest
-- the `QS_TILE_PREFERENCES` guard on `BluetoothSettingsTrampolineActivity` follows the documented
-  `BIND_QUICK_SETTINGS_TILE` pattern, but has not been exercised against real SystemUI
-
-Still needing a real device, not yet confirmed:
-
-| Area | Why |
-| --- | --- |
-| The `targetSdk 32` compat layer | Whether `enable()` / `disable()` still work without a dialog on Android 14 and 15. This is the app's core premise. v1.0.2 works in practice, but that needs confirming against a named device and OS version. |
-| Headset-only device names | Needs an HFP-only pairing. The profile-proxy race that broke this is fixed but untested. |
-| Permission-denied path | The first-launch crash fix needs a session with `BLUETOOTH_CONNECT` revoked. |
-| Tile long-press | Needs the tile added to Quick Settings, to confirm the permission guard did not block SystemUI. |
-| Refresh coalescing | Needs a device that churns ACL connections, to confirm the tile still tracks state. |
+What automated tests still cannot prove is anything that needs real Bluetooth hardware or
+SystemUI: the `targetSdk 32` compat layer across devices/Android versions, headset-only device
+names, the permission-denied path, tile long-press behaviour, and refresh coalescing. Those are
+tracked — with the tested-on device records — in [`bugs.md`](../bugs.md), which is the single
+source for that list. (There are still no instrumented `androidTest` tests.)
 
 ---
 
@@ -251,6 +246,8 @@ Still needing a real device, not yet confirmed:
 - **The shade does not collapse after a successful tap.** `startActivityAndCollapse(Intent)` throws
   `UnsupportedOperationException` on API 34 and above, and there is no collapse-only overload, so
   the panel stays open. Left as-is deliberately.
-- **Nothing here is signed by a real key yet.** The repository keystore has never been provided to
-  CI, so the first release that needs it will fail the job rather than publish a throwaway-signed
-  APK. That is the intended behaviour, but it means release signing is still unproven end to end.
+- **Release signing is fail-closed on CI secrets.** If `KEYSTORE_BASE64` (or any companion
+  secret) is unset in the repository settings, the release job fails before building rather than
+  publishing a throwaway-signed APK nobody could upgrade over. That is intended, but it means
+  the signing path is only proven once a release has been cut with the secrets present — confirm
+  they are configured in repo settings before relying on the next release.

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- The only SharedPreferences in this app record whether BLUETOOTH_CONNECT has been
+         requested (drives Denied-vs-Blocked). Restoring that flag onto a new device would
+         misreport the permission state, so it is never backed up. -->
+    <exclude domain="sharedpref" path="perms.xml" />
+</full-backup-content>

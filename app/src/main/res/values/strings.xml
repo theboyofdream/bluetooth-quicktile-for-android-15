@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Bluetooth Quicktile for android 15</string>
+    <string name="app_name">Bluetooth Quicktile for Android 15</string>
     <string name="tile_label">Bluetooth</string>
 
     <!--
@@ -12,6 +12,8 @@
     <string name="tile_state_off">Off</string>
     <string name="tile_state_on">On</string>
     <string name="tile_state_connecting">Connecting…</string>
+    <string name="tile_state_connected">Connected</string>
+    <string name="tile_battery_level">%1$d%% battery</string>
     <string name="tile_state_unavailable">Unavailable</string>
     <string name="tile_state_permission_required">Tap to set up</string>
     <string name="tile_content_description">%1$s, %2$s</string>
@@ -28,7 +30,7 @@
     <string name="hero_title_unknown">Bluetooth state unknown</string>
     <string name="hero_subtitle_needs_permission">Allow nearby devices to control it</string>
     <string name="hero_subtitle_connected">Connected to %1$s</string>
-    <string name="hero_subtitle_connecting">Connecting to device…</string>
+    <string name="hero_subtitle_connecting">Bluetooth is turning on…</string>
     <string name="hero_subtitle_no_device">No device connected</string>
     <string name="hero_subtitle_turn_on">Turn on to connect devices</string>
     <string name="hero_subtitle_unreadable">Bluetooth state could not be read</string>
@@ -82,6 +84,9 @@
 
     <!-- Educational footnote -->
     <string name="footnote_how_it_works" tools:ignore="PluralsCandidate">Android 13+ normally blocks apps from switching Bluetooth directly and shows a multi-step prompt. This app targets SDK %1$d for its compatibility layer while compiling against SDK %2$d, so the tile can toggle instantly.</string>
+
+    <!-- App version (BuildConfig.VERSION_NAME, from the VERSION file) -->
+    <string name="app_version">Version %1$s</string>
 
     <!-- GitHub link -->
     <string name="github_label">GitHub</string>

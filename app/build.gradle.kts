@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("app.cash.paparazzi")
 }
 
 base {
@@ -71,6 +72,11 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Debug installs coexist with the release app instead of conflicting with it:
+            // they have a different package id (com.bluetoothquicktile.app.debug) and are
+            // debug-signed, so installing one over the release build (or vice versa) would
+            // otherwise fail with a signature/package conflict.
+            applicationIdSuffix = ".debug"
         }
     }
 
@@ -99,8 +105,8 @@ android {
     }
 }
 
-// Pin the APK output names so the release workflow and the documented download link refer to the
-// same file rather than AGP's default app-release.apk.
+// Pin the local APK output names rather than AGP's default app-release.apk. The release
+// workflow copies the release APK to a versioned asset name (BluetoothQuickTile-v<VERSION>-release.apk).
 //
 // VariantOutput exposes no public outputFileName in AGP 8.7 (only versionName), so the rename goes
 // through applicationVariants, which is deprecated but still the supported route in 8.x.
@@ -118,6 +124,7 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
+    testImplementation(composeBom)
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -127,4 +134,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
 }
