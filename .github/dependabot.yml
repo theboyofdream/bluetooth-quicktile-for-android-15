@@ -4,10 +4,38 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+      day: monday
+    open-pull-requests-limit: 3
+    # Major toolchain bumps (AGP, Kotlin, Gradle wrapper) are deferred to the planned
+    # modernization migration — they must not land as standalone Dependabot PRs.
+    ignore:
+      - dependency-name: "com.android.application"
+        update-types: ["major"]
+      - dependency-name: "com.android.tools.build:gradle"
+        update-types: ["major"]
+      - dependency-name: "org.jetbrains.kotlin.android"
+        update-types: ["major"]
+      - dependency-name: "org.jetbrains.kotlin.plugin.compose"
+        update-types: ["major"]
+      - dependency-name: "gradle-wrapper"
+        update-types: ["major"]
+    # Minor/patch updates arrive grouped in a single PR instead of one per dependency.
+    groups:
+      gradle-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+      day: monday
+    open-pull-requests-limit: 3
+    # setup-android v4 broke CI plugin resolution in its first run; stay on v3.
+    ignore:
+      - dependency-name: "android-actions/setup-android"
+        update-types: ["major"]
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
