@@ -121,7 +121,7 @@ android.applicationVariants.all {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
     testImplementation(composeBom)
