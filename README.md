@@ -6,10 +6,10 @@
 
 <p align="center">
   <a href="https://github.com/theboyofdream/bluetooth-quicktile-for-android-15/releases/latest">
-    <img src="docs/badges/badge_download_android_apk.svg" alt="Download APK" height="44">
+    <img src="docs/badges/badge_download_android_apk.svg" alt="Download APK" height="60">
   </a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%20%22com.bluetoothquicktile.app%22%2C%20%22url%22%3A%20%22https%3A%2F%2Fgithub.com%2Ftheboyofdream%2Fbluetooth-quicktile-for-android-15%22%2C%20%22author%22%3A%20%22theboyofdream%22%2C%20%22name%22%3A%20%22Bluetooth%20Quicktile%22%7D">
-    <img src="docs/badges/badge_obtainium.png" alt="Get it on Obtainium" height="44">
+    <img src="docs/badges/badge_obtainium.png" alt="Get it on Obtainium" height="60">
   </a>
 </p>
 
