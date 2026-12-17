@@ -268,3 +268,34 @@ this entry says so explicitly.
   known level, and the cache clears when the adapter turns off. The dynamic receivers remain only
   to repaint a live tile/activity. Still best-effort and OEM-dependent; no hidden API or
   reflection is used.
+
+## Update — 17 December 2026 (connected subtitle profile labels)
+
+- **Connected-device subtitle was wrong when no battery level was known.** A phone connected to a
+  laptop showed `Connected` on this tile while the stock Android 15 Bluetooth tile showed `Audio`.
+  Reading AOSP `BluetoothTile.getSecondaryLabel`, the stock tile's subtitle order is: battery
+  percentage when reported; otherwise the remote device's `BluetoothClass` profile — `Audio`
+  (A2DP), `Headset`, `Input` (HID), with hearing aids checked first — and nothing when the class
+  maps to none of them. Our earlier "stock-tile parity" entry only implemented the battery branch
+  and invented `Connected` as the fallback, so it did not match on devices without battery
+  reporting. `BluetoothHelper.connectedProfileFor` now maps `device.bluetoothClass` in the same
+  A2DP → HEADSET → HID order and the tile/preview show `Audio`/`Headset`/`Input`; `Connected` is
+  kept only as a fallback when the class is unreadable or matches none (AOSP leaves the subtitle
+  blank there). Still not replicated: the stock tile's multi-device "%d devices" subtitle and
+  hearing-aid detection (the public `isHearingAidDevice` API is not available to a sideloaded
+  app), and devices that only expose profiles outside A2DP/HEADSET are still not discovered.
+
+## Update — 18 December 2026 (multiple connected devices)
+
+- **Two connected devices (laptop + earbuds) now show the stock tile's `2 devices` subtitle.**
+  AOSP `BluetoothTile` calls `getConnectedDeviceName()` (which returns null unless exactly one
+  device is connected, leaving the label as `Bluetooth`) and `getSecondaryLabel` returns the
+  plural `<n> devices` before checking battery/profile whenever more than one device is
+  connected. Our query stopped at the first device from the A2DP proxy and closed it without
+  asking HEADSET, so a second device was invisible. `ProfileProxySession` now always queries
+  both A2DP and HEADSET and combines the results, deduplicated by device address; one device
+  keeps the device-name label + battery/profile subtitle, multiple devices render the
+  `Bluetooth` label + `<n> devices` subtitle with the connected icon on both the tile and the
+  in-app preview (plus a `N devices connected` hero line). Counts are still limited to devices
+  exposed by the public A2DP/HEADSET proxies (no HID/BLE/LE Audio), so an HID-only second
+  device would not be counted.

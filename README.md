@@ -59,8 +59,8 @@ possible. Full story in [docs/journey.md](docs/journey.md).
 4. **Tap the tile** and grant **Nearby devices** if asked — one tap toggles Bluetooth,
    long-press opens Bluetooth settings
 
-The tile shows `Off`/`On`, or your connected device's name + battery;
-`Tap to set up` means it needs the Nearby devices permission.
+The tile shows `Off`/`On`, or your connected device's name + battery / profile
+(`Audio`, `Headset`, `Input`); `Tap to set up` means it needs the Nearby devices permission.
 
 > **Heads up:** not on Google Play by design (Play requires API 36 as of August 2026, and one-tap
 > needs `targetSdk = 32` — see [journey.md](docs/journey.md)). It leans on Android still honouring
@@ -84,7 +84,8 @@ The tile shows `Off`/`On`, or your connected device's name + battery;
 | `Off` | Adapter off, or turning off |
 | `On` | Adapter on, nothing connected |
 | `Connecting…` | Adapter turning on |
-| `<Device Name>` / `90% battery` | Connected: label becomes the device name (like the stock tile); subtitle is its battery level when reported, otherwise `Connected` |
+| `<Device Name>` / `90% battery` / `Audio` | Connected: label becomes the device name (like the stock tile); subtitle is its battery level when reported, else the device-class profile (`Audio`, `Headset`, `Input`), else `Connected` |
+| `2 devices` | Multiple devices connected: label stays `Bluetooth`, matching the stock tile |
 | `Tap to set up` | Shown until **Nearby devices** is granted; tap to open the app |
 | `Unavailable` | No Bluetooth radio, or its state could not be read |
 

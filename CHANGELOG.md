@@ -6,6 +6,20 @@ the app version itself comes from the `VERSION` file.
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-18
+
+### Fixed
+
+- Connected tile subtitle now mirrors the stock Android 15 Bluetooth tile when no battery
+  level is reported: instead of always saying `Connected`, it shows the device-class
+  profile (`Audio` for A2DP, `Headset` for HFP, `Input` for HID, in AOSP's precedence
+  order), falling back to `Connected` only when the class is unreadable or unmatched.
+  A connected laptop now shows `Audio` like the system tile.
+- Multiple simultaneously connected devices (e.g. laptop + earbuds) now mirror the stock
+  tile: label stays `Bluetooth` and the subtitle shows `<n> devices` instead of only the
+  first device found. Device discovery now combines the A2DP and HEADSET profile proxies
+  (deduplicated by address) rather than stopping at the first result.
+
 ## [1.0.5] - 2026-12-17
 
 ### Fixed

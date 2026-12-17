@@ -4,6 +4,7 @@ import androidx.compose.material3.SnackbarHostState
 import app.cash.paparazzi.DeviceConfig
 import com.android.resources.NightMode
 import app.cash.paparazzi.Paparazzi
+import com.bluetoothquicktile.app.BluetoothHelper
 import com.bluetoothquicktile.app.BluetoothHelper.BluetoothCondition
 import com.bluetoothquicktile.app.ui.theme.BluetoothQuickTileTheme
 import org.junit.Rule
@@ -24,7 +25,9 @@ private fun renderScreen(
     condition: BluetoothCondition,
     permissionState: PermissionUiState,
     connectedDeviceName: String? = null,
-    connectedBatteryLevel: Int? = null
+    connectedBatteryLevel: Int? = null,
+    connectedProfile: BluetoothHelper.ConnectedProfile? = null,
+    connectedDeviceCount: Int = 0
 ) {
     paparazzi.snapshot(name = name) {
         BluetoothQuickTileTheme(darkTheme = darkTheme, dynamicColor = false) {
@@ -33,6 +36,8 @@ private fun renderScreen(
                 connectedDeviceName = connectedDeviceName,
                 systemPermissionState = permissionState,
                 connectedBatteryLevel = connectedBatteryLevel,
+                connectedProfile = connectedProfile,
+                connectedDeviceCount = connectedDeviceCount,
                 onToggleBluetooth = {},
                 onRequestPermission = {},
                 onOpenBluetoothSettings = {},
@@ -90,6 +95,21 @@ class MainScreenLightScreenshotTest {
     )
 
     @Test
+    fun bluetoothConnectedAudioProfile() = renderScreen(
+        paparazzi, "light_bluetooth_connected_audio", false,
+        BluetoothCondition.CONNECTED, PermissionUiState.GRANTED,
+        connectedDeviceName = "Laptop",
+        connectedProfile = BluetoothHelper.ConnectedProfile.AUDIO
+    )
+
+    @Test
+    fun bluetoothConnectedMultipleDevices() = renderScreen(
+        paparazzi, "light_bluetooth_connected_multiple", false,
+        BluetoothCondition.CONNECTED, PermissionUiState.GRANTED,
+        connectedDeviceCount = 2
+    )
+
+    @Test
     fun bluetoothUnavailable() = renderScreen(
         paparazzi, "light_bluetooth_unavailable", false,
         BluetoothCondition.UNAVAILABLE, PermissionUiState.GRANTED
@@ -138,6 +158,21 @@ class MainScreenDarkScreenshotTest {
     fun bluetoothConnected() = renderScreen(
         paparazzi, "dark_bluetooth_connected", true,
         BluetoothCondition.CONNECTED, PermissionUiState.GRANTED, "Pixel Buds Pro", 90
+    )
+
+    @Test
+    fun bluetoothConnectedAudioProfile() = renderScreen(
+        paparazzi, "dark_bluetooth_connected_audio", true,
+        BluetoothCondition.CONNECTED, PermissionUiState.GRANTED,
+        connectedDeviceName = "Laptop",
+        connectedProfile = BluetoothHelper.ConnectedProfile.AUDIO
+    )
+
+    @Test
+    fun bluetoothConnectedMultipleDevices() = renderScreen(
+        paparazzi, "dark_bluetooth_connected_multiple", true,
+        BluetoothCondition.CONNECTED, PermissionUiState.GRANTED,
+        connectedDeviceCount = 2
     )
 
     @Test

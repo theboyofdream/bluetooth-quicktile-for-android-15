@@ -70,8 +70,34 @@ class BluetoothHelperMappingTest {
             R.string.tile_state_connecting,
             BluetoothHelper.subtitleResFor(BluetoothCondition.CONNECTING)
         )
-        // CONNECTED has no fixed subtitle: the device name is used instead.
+        // CONNECTED has no fixed subtitle: the device name is used as the label, and the
+        // subtitle comes from battery / device class / "Connected".
         assertNull(BluetoothHelper.subtitleResFor(BluetoothCondition.CONNECTED))
+    }
+
+    @Test
+    fun connectedProfileSubtitlesMatchStockTileLabels() {
+        // AOSP Android 15 BluetoothTile falls back to the device class profile when no battery
+        // level is reported: "Audio" (A2DP), "Headset", "Input" (HID), or no profile label.
+        assertEquals(
+            R.string.tile_state_audio,
+            BluetoothHelper.connectedProfileSubtitleRes(
+                BluetoothHelper.ConnectedProfile.AUDIO
+            )
+        )
+        assertEquals(
+            R.string.tile_state_headset,
+            BluetoothHelper.connectedProfileSubtitleRes(
+                BluetoothHelper.ConnectedProfile.HEADSET
+            )
+        )
+        assertEquals(
+            R.string.tile_state_input,
+            BluetoothHelper.connectedProfileSubtitleRes(
+                BluetoothHelper.ConnectedProfile.INPUT
+            )
+        )
+        assertNull(BluetoothHelper.connectedProfileSubtitleRes(null))
     }
 
     @Test
@@ -171,14 +197,14 @@ class BluetoothHelperMappingTest {
             BluetoothCondition.OFF,
             BluetoothHelper.conditionForProfileResult(
                 BluetoothAdapter.STATE_OFF,
-                deviceName = "Pixel Buds Pro"
+                connectedDeviceCount = 1
             )
         )
         assertEquals(
             BluetoothCondition.OFF,
             BluetoothHelper.conditionForProfileResult(
                 BluetoothAdapter.STATE_TURNING_OFF,
-                deviceName = null
+                connectedDeviceCount = 0
             )
         )
     }
@@ -189,14 +215,14 @@ class BluetoothHelperMappingTest {
             BluetoothCondition.CONNECTING,
             BluetoothHelper.conditionForProfileResult(
                 BluetoothAdapter.STATE_TURNING_ON,
-                deviceName = null
+                connectedDeviceCount = 0
             )
         )
         assertEquals(
             BluetoothCondition.UNAVAILABLE,
             BluetoothHelper.conditionForProfileResult(
                 null,
-                deviceName = "Pixel Buds Pro"
+                connectedDeviceCount = 1
             )
         )
     }
@@ -207,7 +233,15 @@ class BluetoothHelperMappingTest {
             BluetoothCondition.CONNECTED,
             BluetoothHelper.conditionForProfileResult(
                 BluetoothAdapter.STATE_ON,
-                deviceName = "Pixel Buds Pro"
+                connectedDeviceCount = 1
+            )
+        )
+        // Multiple connected devices are still CONNECTED (subtitle becomes "<n> devices").
+        assertEquals(
+            BluetoothCondition.CONNECTED,
+            BluetoothHelper.conditionForProfileResult(
+                BluetoothAdapter.STATE_ON,
+                connectedDeviceCount = 2
             )
         )
         // Adapter ON with no connected device reported yet — including while a device
@@ -218,7 +252,7 @@ class BluetoothHelperMappingTest {
             BluetoothCondition.ON,
             BluetoothHelper.conditionForProfileResult(
                 BluetoothAdapter.STATE_ON,
-                deviceName = null
+                connectedDeviceCount = 0
             )
         )
     }

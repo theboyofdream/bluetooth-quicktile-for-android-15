@@ -78,7 +78,7 @@ whenever a device is tested.
 
 | Device | Android | OEM / skin | App version | Result |
 | --- | --- | --- | --- | --- |
-| Moto G64 5G | Android 15 | Motorola (near-stock Hello UI) | v1.0.2, plus unreleased debug builds (2026-12-05) | Installs, launches, and one-tap toggles Bluetooth; rapid enable→disable settles correctly with no state flicker; connected device name and battery % shown (battery broadcast delivered on this device) |
+| Moto G64 5G | Android 15 | Motorola (near-stock Hello UI) | v1.0.2, plus unreleased debug builds (2026-12-05 and 2026-12-18) | Installs, launches, and one-tap toggles Bluetooth; rapid enable→disable settles correctly with no state flicker; connected device name and battery % shown (battery broadcast delivered on this device); connected laptop shows `Audio` subtitle and laptop + earbuds shows `2 devices` matching the stock tile (2026-12-18 debug build) |
 
 The v1.0.2 result validates the released artifact; the 2026-12-05 debug builds additionally
 validate the rapid-toggle enforcement, anti-flicker suppression, and connected name + battery

@@ -21,6 +21,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private var condition by mutableStateOf(BluetoothHelper.BluetoothCondition.UNAVAILABLE)
     private var connectedDeviceName by mutableStateOf<String?>(null)
     private var connectedBatteryLevel by mutableStateOf<Int?>(null)
+    private var connectedProfile by mutableStateOf<BluetoothHelper.ConnectedProfile?>(null)
+    private var connectedDeviceCount by mutableIntStateOf(0)
     private var permState by mutableStateOf(PermissionUiState.DENIED)
 
     /** Battery-level receiver feeding [BluetoothBatteryCache] for the tile preview. */
@@ -127,6 +130,8 @@ class MainActivity : ComponentActivity() {
                     condition = condition,
                     connectedDeviceName = connectedDeviceName,
                     connectedBatteryLevel = connectedBatteryLevel,
+                    connectedProfile = connectedProfile,
+                    connectedDeviceCount = connectedDeviceCount,
                     systemPermissionState = permState,
                     onToggleBluetooth = {
                         val result = performToggle()
@@ -256,11 +261,14 @@ class MainActivity : ComponentActivity() {
             condition = info.condition
             // Only a CONNECTED condition carries a device name/battery. Every other state
             // clears both, to avoid leaking a stale device into the UI after disconnecting.
-            // (Taken from the dedicated fields — for CONNECTED the subtitle is now the
-            // battery %, with the name as the tile label, mirroring the stock tile.)
+            // (Taken from the dedicated fields — for CONNECTED the subtitle is the battery %,
+            // else the device-class profile "Audio"/"Headset"/"Input", with the name as the
+            // tile label, mirroring the stock tile.)
             val connected = info.condition == BluetoothHelper.BluetoothCondition.CONNECTED
             connectedDeviceName = if (connected) info.deviceName else null
             connectedBatteryLevel = if (connected) info.batteryLevel else null
+            connectedProfile = if (connected) info.connectedProfile else null
+            connectedDeviceCount = if (connected) info.connectedDeviceCount else 0
         }
     }
 

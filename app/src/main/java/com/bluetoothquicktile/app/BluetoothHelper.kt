@@ -3,6 +3,7 @@ package com.bluetoothquicktile.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -63,8 +64,19 @@ object BluetoothHelper {
         /** Adapter is turning on, or a profile is currently connecting. */
         CONNECTING,
 
-        /** A profile is connected; [TileDisplayInfo.subtitle] holds the device name. */
+        /** One or more profiles are connected; see [TileDisplayInfo.connectedDeviceCount]. */
         CONNECTED
+    }
+
+    /**
+     * Bluetooth class profile of a connected device, used for the stock tile's fallback subtitle
+     * ("Audio", "Headset", "Input") when no battery level has been reported. Mirrors
+     * AOSP `BluetoothTile.getSecondaryLabel`'s `BluetoothClass.PROFILE_*` checks.
+     */
+    enum class ConnectedProfile {
+        AUDIO,
+        HEADSET,
+        INPUT
     }
 
     data class TileDisplayInfo(
@@ -73,16 +85,23 @@ object BluetoothHelper {
         val state: Int,
         val iconRes: Int,
         val condition: BluetoothCondition,
-        /** Connected device's name; non-null only for [BluetoothCondition.CONNECTED]. */
+        /** Single connected device's name; null for CONNECTED when multiple devices are connected. */
         val deviceName: String? = null,
-        /** Connected device's last reported battery %; non-null only for CONNECTED when known. */
-        val batteryLevel: Int? = null
+        /** Single connected device's last reported battery %; null for multiple devices/unknown. */
+        val batteryLevel: Int? = null,
+        /** Single connected device's profile class; null for multiple devices/unrecognised. */
+        val connectedProfile: ConnectedProfile? = null,
+        /** Number of connected devices; 0 unless [BluetoothCondition.CONNECTED]. */
+        val connectedDeviceCount: Int = 0
     )
 
-    /** A connected device resolved from a profile proxy: display name + cached battery %. */
+    /** A connected device resolved from a profile proxy: display name, class profile, battery %. */
     data class ConnectedDeviceInfo(
         val name: String,
-        val batteryLevel: Int?
+        val batteryLevel: Int?,
+        val profile: ConnectedProfile? = null,
+        /** Device address used only to deduplicate the same device across proxies. */
+        val address: String? = null
     )
 
     /**
@@ -219,7 +238,7 @@ object BluetoothHelper {
 
         if (adapter == null) {
             onResolved(
-                buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, null, noRadio = true)
+                buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, noRadio = true)
             )
             return
         }
@@ -262,17 +281,17 @@ object BluetoothHelper {
 
         when (conditionForAdapterState(state)) {
             BluetoothCondition.OFF ->
-                onResolved(buildDisplayInfo(context, label, BluetoothCondition.OFF, null))
+                onResolved(buildDisplayInfo(context, label, BluetoothCondition.OFF))
 
             BluetoothCondition.CONNECTING ->
-                onResolved(buildDisplayInfo(context, label, BluetoothCondition.CONNECTING, null))
+                onResolved(buildDisplayInfo(context, label, BluetoothCondition.CONNECTING))
 
             BluetoothCondition.ON -> {
                 if (!hasConnectPermission(context)) {
-                    onResolved(buildDisplayInfo(context, label, BluetoothCondition.ON, null))
+                    onResolved(buildDisplayInfo(context, label, BluetoothCondition.ON))
                     return
                 }
-                queryConnectedDevice(context, adapter) { connected ->
+                queryConnectedDevices(context, adapter) { connectedDevices ->
                     // The profile query is asynchronous (up to the 1.5s timeout). The radio
                     // may have been toggled off — or started turning on — while it was in
                     // flight, in which case its captured profile result is stale and must
@@ -280,15 +299,14 @@ object BluetoothHelper {
                     // name while Bluetooth is actually off).
                     val condition = conditionForProfileResult(
                         currentAdapterState(context),
-                        connected?.name
+                        connectedDevices.size
                     )
                     onResolved(
                         buildDisplayInfo(
                             context,
                             label,
                             condition,
-                            connected?.name,
-                            batteryLevel = connected?.batteryLevel
+                            connectedDevices
                         )
                     )
                 }
@@ -297,11 +315,11 @@ object BluetoothHelper {
             BluetoothCondition.UNAVAILABLE ->
                 // Unrecognised adapter state. Report unknown rather than asserting "off";
                 // the tile stays STATE_INACTIVE (see tileStateFor) so it remains tappable.
-                onResolved(buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, null))
+                onResolved(buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE))
 
             BluetoothCondition.CONNECTED ->
                 // Unreachable: conditionForAdapterState never returns CONNECTED.
-                onResolved(buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE, null))
+                onResolved(buildDisplayInfo(context, label, BluetoothCondition.UNAVAILABLE))
         }
     }
 
@@ -352,11 +370,11 @@ object BluetoothHelper {
      */
     internal fun conditionForProfileResult(
         currentAdapterState: Int?,
-        deviceName: String?
+        connectedDeviceCount: Int
     ): BluetoothCondition {
         val adapterCondition = conditionForAdapterState(currentAdapterState)
         if (adapterCondition != BluetoothCondition.ON) return adapterCondition
-        return if (deviceName != null) BluetoothCondition.CONNECTED else BluetoothCondition.ON
+        return if (connectedDeviceCount > 0) BluetoothCondition.CONNECTED else BluetoothCondition.ON
     }
 
     /**
@@ -420,6 +438,72 @@ object BluetoothHelper {
         BluetoothCondition.CONNECTED -> null
     }
 
+    /**
+     * Subtitle string resource for a connected device's [ConnectedProfile], or null when the
+     * device class did not match a known profile. Matches AOSP Android 15 BluetoothTile's
+     * profile fallback subtitles ("Audio", "Headset", "Input").
+     */
+    internal fun connectedProfileSubtitleRes(profile: ConnectedProfile?): Int? = when (profile) {
+        ConnectedProfile.AUDIO -> R.string.tile_state_audio
+        ConnectedProfile.HEADSET -> R.string.tile_state_headset
+        ConnectedProfile.INPUT -> R.string.tile_state_input
+        null -> null
+    }
+
+    /**
+     * Maps a connected device's Bluetooth class to the stock tile's profile subtitle bucket,
+     * in the same precedence order as AOSP: A2DP first, then Headset, then HID.
+     * Returns null when the class cannot be read or matches none of those profiles.
+     *
+     * Uses the public-since-API-5 `hasService`/`getDeviceClass`/`getMajorDeviceClass` primitives
+     * instead of `BluetoothClass.doesClassMatch` (public only since API 33), mirroring AOSP
+     * `BluetoothClass.doesClassMatch`'s matching rules exactly so minSdk 24 stays supported.
+     */
+    @SuppressLint("MissingPermission")
+    internal fun connectedProfileFor(device: BluetoothDevice): ConnectedProfile? {
+        val bluetoothClass = try {
+            device.bluetoothClass
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read device Bluetooth class: ${e.message}")
+            null
+        } ?: return null
+        return try {
+            when {
+                matchesA2dp(bluetoothClass) -> ConnectedProfile.AUDIO
+                matchesHeadset(bluetoothClass) -> ConnectedProfile.HEADSET
+                matchesHid(bluetoothClass) -> ConnectedProfile.INPUT
+                else -> null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error matching Bluetooth class profile: ${e.message}")
+            null
+        }
+    }
+
+    private fun matchesA2dp(bluetoothClass: BluetoothClass): Boolean {
+        if (bluetoothClass.hasService(BluetoothClass.Service.RENDER)) return true
+        return when (bluetoothClass.deviceClass) {
+            BluetoothClass.Device.AUDIO_VIDEO_HIFI_AUDIO,
+            BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES,
+            BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER,
+            BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO -> true
+            else -> false
+        }
+    }
+
+    private fun matchesHeadset(bluetoothClass: BluetoothClass): Boolean {
+        if (bluetoothClass.hasService(BluetoothClass.Service.RENDER)) return true
+        return when (bluetoothClass.deviceClass) {
+            BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE,
+            BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET,
+            BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO -> true
+            else -> false
+        }
+    }
+
+    private fun matchesHid(bluetoothClass: BluetoothClass): Boolean =
+        bluetoothClass.majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL
+
     /** QS tile icon resource for a [condition]. */
     internal fun iconResFor(condition: BluetoothCondition): Int = when (condition) {
         BluetoothCondition.UNAVAILABLE, BluetoothCondition.OFF ->
@@ -450,9 +534,9 @@ object BluetoothHelper {
 
     /**
      * Subtitle resource for the in-app QS tile *preview*, or null when CONNECTED (the preview
-     * then shows the battery % or "Connected" subtitle with the device name as its label,
-     * mirroring the real tile). The preview differs from the real tile in exactly one
-     * case: without permission it says "Needs permission" rather than "Tap to set up".
+     * then shows the battery %, profile, "N devices", or "Connected" subtitle, mirroring the
+     * real tile). The preview differs from the real tile in exactly one case: without permission
+     * it says "Needs permission" rather than "Tap to set up".
      */
     internal fun tilePreviewSubtitleRes(
         condition: BluetoothCondition,
@@ -473,36 +557,54 @@ object BluetoothHelper {
         context: Context,
         label: String,
         condition: BluetoothCondition,
-        deviceName: String?,
-        batteryLevel: Int? = null,
+        connectedDevices: List<ConnectedDeviceInfo> = emptyList(),
         noRadio: Boolean = false
     ): TileDisplayInfo {
-        // Stock-tile parity for CONNECTED: the device name becomes the tile label and the
-        // subtitle shows its battery % when reported (see BluetoothBatteryCache), else
-        // "Connected". The name also travels separately in TileDisplayInfo.deviceName so
-        // callers never have to recover it from the subtitle.
-        val subtitle = if (condition == BluetoothCondition.CONNECTED) {
-            batteryLevel?.let { context.getString(R.string.tile_battery_level, it) }
-                ?: context.getString(R.string.tile_state_connected)
+        val connected = condition == BluetoothCondition.CONNECTED
+        val count = if (connected) connectedDevices.size else 0
+        val multiple = count > 1
+        val singleDevice = if (connected && count == 1) connectedDevices.first() else null
+
+        // Stock-tile parity for CONNECTED (AOSP BluetoothTile.getSecondaryLabel):
+        // - multiple devices: label stays "Bluetooth", subtitle is "<n> devices";
+        // - one device: label is the device name, subtitle is the battery % when reported
+        //   (see BluetoothBatteryCache), else the device-class profile ("Audio" / "Headset" /
+        //   "Input"), else "Connected" as a fallback when the class is unavailable/unrecognised.
+        val subtitle = if (connected) {
+            when {
+                multiple -> context.resources.getQuantityString(
+                    R.plurals.tile_devices_connected,
+                    count,
+                    count
+                )
+
+                else -> singleDevice?.let { device ->
+                    device.batteryLevel?.let { context.getString(R.string.tile_battery_level, it) }
+                        ?: connectedProfileSubtitleRes(device.profile)?.let { context.getString(it) }
+                        ?: context.getString(R.string.tile_state_connected)
+                } ?: context.getString(R.string.tile_state_connected)
+            }
         } else {
             subtitleResFor(condition)?.let { context.getString(it) }
-                ?: deviceName
                 ?: context.getString(R.string.tile_state_on)
         }
-        val connected = condition == BluetoothCondition.CONNECTED
         return TileDisplayInfo(
-            label = if (connected && deviceName != null) deviceName else label,
+            label = if (singleDevice?.name != null) singleDevice.name else label,
             subtitle = subtitle,
             state = tileStateFor(condition, noRadio),
             iconRes = iconResFor(condition),
             condition = condition,
-            deviceName = if (connected) deviceName else null,
-            batteryLevel = if (connected) batteryLevel else null
+            deviceName = singleDevice?.name,
+            batteryLevel = singleDevice?.batteryLevel,
+            connectedProfile = singleDevice?.profile,
+            connectedDeviceCount = count
         )
     }
 
     /**
-     * Queries connected devices using A2DP and Headset profile proxies.
+     * Queries connected devices using A2DP and Headset profile proxies and returns their union,
+     * deduplicated by device address. This mirrors the stock tile, which counts every connected
+     * device across profiles, not just the first one found.
      *
      * Always invokes [callback] exactly once, within [PROFILE_PROXY_TIMEOUT_MS] at the latest.
      *
@@ -511,10 +613,10 @@ object BluetoothHelper {
      * result and leave every headset-only device showing "On" instead of its name.
      */
     @SuppressLint("MissingPermission")
-    private fun queryConnectedDevice(
+    private fun queryConnectedDevices(
         context: Context,
         adapter: BluetoothAdapter,
-        callback: (ConnectedDeviceInfo?) -> Unit
+        callback: (List<ConnectedDeviceInfo>) -> Unit
     ) {
         val a2dpState = try {
             adapter.getProfileConnectionState(BluetoothProfile.A2DP)
@@ -534,7 +636,7 @@ object BluetoothHelper {
                 headsetState == BluetoothProfile.STATE_CONNECTED
 
         if (!hasConnectedProfile) {
-            callback(null)
+            callback(emptyList())
             return
         }
 
@@ -547,29 +649,36 @@ object BluetoothHelper {
         lateinit var session: ProfileProxySession<ConnectedDeviceInfo>
         val timeoutRunnable = Runnable {
             if (!session.delivered) {
-                Log.w(TAG, "Profile proxy timed out, reporting no connected device")
+                Log.w(TAG, "Profile proxy timed out, reporting devices collected so far")
             }
             session.onTimeout()
         }
         session = ProfileProxySession<ConnectedDeviceInfo> { connected ->
             handler.removeCallbacks(timeoutRunnable)
-            callback(connected)
+            callback(connected.distinctBy { it.address ?: it.name })
         }
 
         val listener = object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 val connected = try {
-                    proxy.connectedDevices?.firstOrNull()?.let { device ->
-                        getDeviceDisplayName(device)?.let { name ->
-                            ConnectedDeviceInfo(
-                                name = name,
-                                batteryLevel = BluetoothBatteryCache.get(device.address)
-                            )
+                    proxy.connectedDevices.orEmpty().mapNotNull { device ->
+                        val name = getDeviceDisplayName(device) ?: return@mapNotNull null
+                        val address = try {
+                            device.address
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Could not read device address: ${e.message}")
+                            null
                         }
+                        ConnectedDeviceInfo(
+                            name = name,
+                            batteryLevel = BluetoothBatteryCache.get(address),
+                            profile = connectedProfileFor(device),
+                            address = address
+                        )
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Error reading connectedDevices for profile $profile: ${e.message}")
-                    null
+                    emptyList()
                 }
 
                 session.onConnected(profile, connected) {

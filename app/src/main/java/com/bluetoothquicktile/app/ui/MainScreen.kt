@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -88,6 +89,8 @@ fun MainScreen(
     connectedDeviceName: String?,
     systemPermissionState: PermissionUiState,
     connectedBatteryLevel: Int? = null,
+    connectedProfile: BluetoothHelper.ConnectedProfile? = null,
+    connectedDeviceCount: Int = 0,
     onToggleBluetooth: () -> Unit,
     onRequestPermission: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
@@ -280,7 +283,7 @@ fun MainScreen(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        val icon = if (connectedDeviceName != null && heroActive) {
+                        val icon = if (condition == BluetoothCondition.CONNECTED && heroActive) {
                             AppIcons.BluetoothConnected
                         } else {
                             AppIcons.Bluetooth
@@ -339,6 +342,11 @@ fun MainScreen(
                     val subTitle = when {
                         !isPermitted -> stringResource(R.string.hero_subtitle_needs_permission)
                         !isReadable -> stringResource(R.string.hero_subtitle_unreadable)
+                        connectedDeviceCount > 1 -> pluralStringResource(
+                            R.plurals.hero_subtitle_connected_multiple,
+                            connectedDeviceCount,
+                            connectedDeviceCount
+                        )
                         connectedDeviceName != null ->
                             stringResource(R.string.hero_subtitle_connected, connectedDeviceName)
                         isConnecting -> stringResource(R.string.hero_subtitle_connecting)
@@ -470,7 +478,7 @@ fun MainScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                painter = if (connectedDeviceName != null && tileActive) {
+                                painter = if (condition == BluetoothCondition.CONNECTED && tileActive) {
                                     AppIcons.BluetoothConnected
                                 } else {
                                     AppIcons.Bluetooth
@@ -499,15 +507,24 @@ fun MainScreen(
                             // unavailable rather than as a definite "Off"). The mapping lives
                             // with the other tile-state mapping in BluetoothHelper so the
                             // preview and the real tile cannot drift apart; a null resource
-                            // means CONNECTED, whose subtitle is the battery % when reported
-                            // (otherwise "Connected"), with the device name as the label above.
+                            // means CONNECTED, whose subtitle is the battery % when reported,
+                            // else the device-class profile ("Audio"/"Headset"/"Input"), else
+                            // "Connected", with the device name as the label above.
                             val previewSubtitleRes =
                                 BluetoothHelper.tilePreviewSubtitleRes(condition, isPermitted)
                             val qsSub = if (previewSubtitleRes != null) {
                                 stringResource(previewSubtitleRes)
+                            } else if (connectedDeviceCount > 1) {
+                                pluralStringResource(
+                                    R.plurals.tile_devices_connected,
+                                    connectedDeviceCount,
+                                    connectedDeviceCount
+                                )
                             } else {
                                 connectedBatteryLevel?.let {
                                     stringResource(R.string.tile_battery_level, it)
+                                } ?: BluetoothHelper.connectedProfileSubtitleRes(connectedProfile)?.let {
+                                    stringResource(it)
                                 } ?: stringResource(R.string.tile_state_connected)
                             }
                             Text(

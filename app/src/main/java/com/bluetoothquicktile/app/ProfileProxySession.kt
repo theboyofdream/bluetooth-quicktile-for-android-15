@@ -3,22 +3,26 @@ package com.bluetoothquicktile.app
 import android.bluetooth.BluetoothProfile
 
 /**
- * State machine for one A2DP/Headset profile-proxy query.
+ * State machine for one A2DP + Headset profile-proxy query that collects every connected device
+ * reported by either profile.
  *
- * Extracted from `BluetoothHelper.queryConnectedDevice` so the event ordering can be unit-tested
- * without Android profile proxies. The semantics are intentionally identical to the original
- * inline implementation:
+ * Extracted from `BluetoothHelper.queryConnectedDevices` so the event ordering can be unit-tested
+ * without Android profile proxies. The semantics:
  *
+ * - Both A2DP and HEADSET are queried in order, and their results are combined (the caller
+ *   deduplicates devices reported by both proxies).
  * - The result is delivered exactly once; events after delivery are ignored.
- * - A non-null result (the connected device + its cached battery level, when known) wins
- *   immediately, whichever profile reported it.
- * - A2DP reporting no device is *not* an answer: the HEADSET fallback is requested first,
- *   because closing the A2DP proxy fires a self-inflicted `onServiceDisconnected` that must not
- *   discard the real HEADSET result arriving a moment later.
- * - A HEADSET disconnect while the fallback is outstanding delivers `null`.
- * - A timeout, or a refused proxy request, delivers `null` so callers never hang.
+ * - A2DP answers first, then the HEADSET fallback is always requested (even when A2DP reported
+ *   devices, because a second device may be connected only over HEADSET). Closing the A2DP
+ *   proxy fires a self-inflicted `onServiceDisconnected` that must not count as an answer.
+ * - A refused HEADSET fallback, or a HEADSET disconnect while awaiting it, delivers whatever
+ *   A2DP collected (possibly empty).
+ * - A timeout, or a refused initial A2DP request, delivers whatever was collected so far so
+ *   callers never hang.
  */
-internal class ProfileProxySession<T>(private val onDeliver: (T?) -> Unit) {
+internal class ProfileProxySession<T>(private val onDeliver: (List<T>) -> Unit) {
+
+    private val results = mutableListOf<T>()
 
     /** True once a result has been delivered; later events are ignored. */
     var delivered: Boolean = false
@@ -29,42 +33,50 @@ internal class ProfileProxySession<T>(private val onDeliver: (T?) -> Unit) {
         private set
 
     /**
-     * A profile proxy connected. [result] is what it reported, if anything.
-     * [requestHeadsetFallback] is invoked only for an A2DP proxy with no result, and must
-     * return whether the HEADSET proxy request was accepted.
+     * A profile proxy connected. [items] is what that profile reported, if anything.
+     * [requestHeadsetFallback] is invoked only for an A2DP proxy, including when it reported
+     * devices, and must return whether the HEADSET proxy request was accepted.
      */
-    fun onConnected(profile: Int, result: T?, requestHeadsetFallback: () -> Boolean) {
+    fun onConnected(profile: Int, items: List<T>, requestHeadsetFallback: () -> Boolean) {
         if (delivered) return
-        when {
-            result != null -> deliver(result)
-
-            profile == BluetoothProfile.A2DP -> {
-                // A2DP is connected but reports no device. Ask HEADSET before answering.
+        when (profile) {
+            BluetoothProfile.A2DP -> {
+                results.addAll(items)
                 awaitingHeadsetFallback = true
-                if (!requestHeadsetFallback()) deliver(null)
+                if (!requestHeadsetFallback()) {
+                    awaitingHeadsetFallback = false
+                    deliver()
+                }
             }
 
-            else -> deliver(null)
+            BluetoothProfile.HEADSET -> {
+                results.addAll(items)
+                awaitingHeadsetFallback = false
+                deliver()
+            }
+
+            else -> Unit
         }
     }
 
-    /** A profile proxy disconnected. Only an awaited HEADSET disconnect counts as a result. */
+    /** A profile proxy disconnected. Only an awaited HEADSET disconnect counts as an answer. */
     fun onDisconnected(profile: Int) {
         // The A2DP disconnect here is self-inflicted since we closed that proxy ourselves.
-        if (profile == BluetoothProfile.HEADSET && awaitingHeadsetFallback) {
-            deliver(null)
+        if (profile == BluetoothProfile.HEADSET && awaitingHeadsetFallback && !delivered) {
+            awaitingHeadsetFallback = false
+            deliver()
         }
     }
 
-    /** The proxy timeout expired without a usable answer. */
-    fun onTimeout() = deliver(null)
+    /** The proxy timeout expired without a complete answer; deliver whatever was collected. */
+    fun onTimeout() = deliver()
 
     /** The initial proxy request was refused or threw. */
-    fun onRequestFailed() = deliver(null)
+    fun onRequestFailed() = deliver()
 
-    private fun deliver(result: T?) {
+    private fun deliver() {
         if (delivered) return
         delivered = true
-        onDeliver(result)
+        onDeliver(results.toList())
     }
 }

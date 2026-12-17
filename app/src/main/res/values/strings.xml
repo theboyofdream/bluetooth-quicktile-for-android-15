@@ -13,7 +13,14 @@
     <string name="tile_state_on">On</string>
     <string name="tile_state_connecting">Connecting…</string>
     <string name="tile_state_connected">Connected</string>
+    <string name="tile_state_audio">Audio</string>
+    <string name="tile_state_headset">Headset</string>
+    <string name="tile_state_input">Input</string>
     <string name="tile_battery_level">%1$d%% battery</string>
+    <plurals name="tile_devices_connected">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
     <string name="tile_state_unavailable">Unavailable</string>
     <string name="tile_state_permission_required">Tap to set up</string>
     <string name="tile_content_description">%1$s, %2$s</string>
@@ -30,6 +37,10 @@
     <string name="hero_title_unknown">Bluetooth state unknown</string>
     <string name="hero_subtitle_needs_permission">Allow nearby devices to control it</string>
     <string name="hero_subtitle_connected">Connected to %1$s</string>
+    <plurals name="hero_subtitle_connected_multiple">
+        <item quantity="one">%1$d device connected</item>
+        <item quantity="other">%1$d devices connected</item>
+    </plurals>
     <string name="hero_subtitle_connecting">Bluetooth is turning on…</string>
     <string name="hero_subtitle_no_device">No device connected</string>
     <string name="hero_subtitle_turn_on">Turn on to connect devices</string>
