@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- The only SharedPreferences in this app record whether BLUETOOTH_CONNECT has been
-         requested (drives Denied-vs-Blocked). Restoring that flag onto a new device would
-         misreport the permission state, so it is never backed up. -->
+    <!-- The prefs file records whether BLUETOOTH_CONNECT has been requested (drives
+         Denied-vs-Blocked). Restoring that flag onto a new device would misreport the
+         permission state, so it is never backed up. -->
     <exclude domain="sharedpref" path="perms.xml" />
+    <!-- Cached remote-device battery levels are keyed by Bluetooth address and are only
+         meaningful on the device that observed them; never restore them elsewhere. -->
+    <exclude domain="sharedpref" path="bluetooth_battery_levels.xml" />
 </full-backup-content>

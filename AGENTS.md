@@ -8,4 +8,4 @@
 - **No receiver in the tile service.** Only the manifest `BluetoothStateReceiver` → `requestListeningState`.
 - **Signing fails closed.** Missing CI secrets must fail the release; never generate a per-run key (unupgradeable APKs).
 - **Paparazzi goldens are committed** (`app/src/test/snapshots/images/`): after UI changes run `recordPaparazziDebug` and commit PNGs. HTML reports under `app/build/` are gitignored.
-- **Device battery % is best-effort only** via the `BATTERY_LEVEL_CHANGED` broadcast (no public query API). Don't use reflection on hidden `getBatteryLevel()`; unknown level falls back to "Connected".
+- **Device battery % is best-effort only** via the `BATTERY_LEVEL_CHANGED` broadcast (no public query API). Don't use reflection on hidden `getBatteryLevel()`; unknown level falls back to "Connected". The manifest `BluetoothBatteryReceiver` (not just the per-component dynamic receivers) must keep observing it, since the stack only broadcasts on change; the cache persists to prefs and clears on radio off.

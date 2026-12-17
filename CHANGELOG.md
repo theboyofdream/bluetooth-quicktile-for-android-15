@@ -6,6 +6,18 @@ the app version itself comes from the `VERSION` file.
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-17
+
+### Fixed
+
+- Connected device battery % could stay frozen at its connection-time value for hours
+  (e.g. 87% while the device was actually at 13%): the battery-level receiver was
+  dynamically registered only while the shade was open, so every update in between was
+  missed. A manifest receiver now listens for the stack's battery-level broadcast (sent
+  with `FLAG_RECEIVER_INCLUDE_BACKGROUND`) and persists the last level, so it stays
+  current even while no UI component is alive; cached levels are cleared when Bluetooth
+  turns off.
+
 ## [1.0.4] - 2026-12-05
 
 ### Changed

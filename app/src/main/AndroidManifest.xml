@@ -98,6 +98,25 @@
             </intent-filter>
         </receiver>
 
+        <!--
+            Battery-level receiver keeping BluetoothBatteryCache current while no UI component
+            (shade open, setup screen) is alive. The stack sends BATTERY_LEVEL_CHANGED with
+            FLAG_RECEIVER_INCLUDE_BACKGROUND, so it reaches a manifest receiver even in the
+            background — a dynamically registered receiver misses every update while the shade
+            is closed, leaving the tile's percentage frozen at its connection-time value.
+            BATTERY_LEVEL_CHANGED is not a protected broadcast, so the worst a spoofed broadcast
+            can do is change a displayed percentage. STATE_CHANGED clears cached levels when the
+            radio turns off.
+        -->
+        <receiver
+            android:name=".BluetoothBatteryReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.BATTERY_LEVEL_CHANGED" />
+                <action android:name="android.bluetooth.adapter.action.STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
 </manifest>

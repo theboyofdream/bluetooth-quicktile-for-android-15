@@ -251,3 +251,20 @@ this entry says so explicitly.
   deleted and this same code ships as **v1.0.4** under a fresh tag name through the draft-first
   workflow. Future failed publishes: fix forward under a new version rather than reusing the
   burned tag name.
+
+## Update — 17 December 2026 (battery % frozen while connected)
+
+- **Connected battery % stayed frozen at its connection-time value** (reported: tile showed 87%
+  after ~4 hours while the stock tile showed the device at 13%). Cause: the battery-level
+  broadcast is only sent when the level *changes* (plus a reset on disconnect), and the app's
+  receivers were dynamically registered inside the tile service and setup activity — alive only
+  while the shade is open. Every update while the shade was closed was missed, so reopening the
+  shade repainted the tile from a stale cache. The earlier best-effort wording ("caches the last
+  reported level per device while a component is alive") describes exactly that limitation and is
+  superseded. Fix: a manifest-declared `BluetoothBatteryReceiver` now listens for
+  `BATTERY_LEVEL_CHANGED` (the stack sends it with `FLAG_RECEIVER_INCLUDE_BACKGROUND`, so it
+  reaches background manifest receivers) and feeds `BluetoothBatteryCache` even with no UI alive;
+  levels persist to shared preferences so a process killed between broadcasts keeps the last
+  known level, and the cache clears when the adapter turns off. The dynamic receivers remain only
+  to repaint a live tile/activity. Still best-effort and OEM-dependent; no hidden API or
+  reflection is used.

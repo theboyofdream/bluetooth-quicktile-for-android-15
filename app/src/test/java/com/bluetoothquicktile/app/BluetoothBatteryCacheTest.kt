@@ -44,4 +44,13 @@ class BluetoothBatteryCacheTest {
         BluetoothBatteryCache.put("AA:BB:CC:DD:EE:06", 101)
         assertNull(BluetoothBatteryCache.get("AA:BB:CC:DD:EE:06"))
     }
+
+    @Test
+    fun clearAllDropsEveryCachedLevel() {
+        BluetoothBatteryCache.put("AA:BB:CC:DD:EE:07", 42)
+        BluetoothBatteryCache.put("AA:BB:CC:DD:EE:08", 43)
+        BluetoothBatteryCache.clearAll()
+        assertNull(BluetoothBatteryCache.get("AA:BB:CC:DD:EE:07"))
+        assertNull(BluetoothBatteryCache.get("AA:BB:CC:DD:EE:08"))
+    }
 }
